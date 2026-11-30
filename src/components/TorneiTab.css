@@ -1445,10 +1445,28 @@
   border: 1px solid var(--color-warning-border);
 }
 
+@keyframes upcomingPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.38);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(56, 189, 248, 0);
+    transform: scale(1.03);
+  }
+}
+
 .miei-wl-badge.is-upcoming {
   background: rgba(14, 165, 233, 0.14);
   color: #38bdf8;
   border: 1px solid rgba(56, 189, 248, 0.35);
+  animation: upcomingPulse 2.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .miei-wl-badge.is-upcoming {
+    animation: none;
+  }
 }
 
 .miei-torneo-title {

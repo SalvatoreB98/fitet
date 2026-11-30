@@ -108,7 +108,6 @@
   font-weight: 700;
   color: var(--text-main, #fff);
   margin: 0;
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
 }
 
 .bracket-subtitle {
