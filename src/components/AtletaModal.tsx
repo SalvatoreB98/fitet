@@ -2148,43 +2148,14 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                                         {/* Middle Row: Opponent Name & Event Details */}
                                         <div style={{ marginBottom: '8px' }}>
                                           <div className="atleta-opponent-wrap">
-                                            <button
-                                              type="button"
-                                              className="atleta-opponent-link"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                const targetKey = m.avversarioId || m.avversario;
-                                                if (onPreviewAthlete) {
-                                                  onPreviewAthlete(targetKey, m.avversario);
-                                                } else if (onSelectAthlete) {
-                                                  onSelectAthlete(targetKey, m.avversario);
-                                                }
-                                              }}
-                                              title={`Visualizza scheda rapida di ${m.avversario}`}
-                                            >
-                                              <span className="atleta-opponent-text">
-                                                <AthleteAvatar
-                                                  atletaId={oppIdKey || m.avversarioId}
-                                                  nome={m.avversario}
-                                                  size={18}
-                                                />
-                                                <span>{m.avversario}</span>
-                                              </span>
-                                              <i className="bi bi-box-arrow-up-right atleta-opponent-icon"></i>
-                                            </button>
-
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                setH2hOpponent({ id: m.avversarioId, name: m.avversario });
-                                              }}
-                                              title={`Visualizza Testa a Testa contro ${m.avversario}`}
-                                              className="btn-h2h-inline"
-                                            >
-                                              <i className="bi bi-arrow-left-right" style={{ fontSize: '9px' }}></i>
-                                              Dati e pronostico IA
-                                            </button>
+                                            <span className="atleta-opponent-text">
+                                              <AthleteAvatar
+                                                atletaId={oppIdKey || m.avversarioId}
+                                                nome={m.avversario}
+                                                size={18}
+                                              />
+                                              <span>{m.avversario}</span>
+                                            </span>
                                           </div>
                                         </div>
 
@@ -2340,36 +2311,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
 
                                           <div style={{ minWidth: 0 }}>
                                             <div className="atleta-list-opponent-wrap">
-                                              <button
-                                                type="button"
-                                                className="atleta-opponent-link"
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  const targetKey = m.avversarioId || m.avversario;
-                                                  if (onPreviewAthlete) {
-                                                    onPreviewAthlete(targetKey, m.avversario);
-                                                  } else if (onSelectAthlete) {
-                                                    onSelectAthlete(targetKey, m.avversario);
-                                                  }
-                                                }}
-                                                title={`Visualizza scheda rapida di ${m.avversario}`}
-                                              >
-                                                <span className="atleta-opponent-text">vs {m.avversario}</span>
-                                                <i className="bi bi-box-arrow-up-right atleta-opponent-icon"></i>
-                                              </button>
-
-                                              <button
-                                                type="button"
-                                                onClick={(e) => {
-                                                  e.stopPropagation();
-                                                  setH2hOpponent({ id: m.avversarioId, name: m.avversario });
-                                                }}
-                                                title={`Visualizza Testa a Testa contro ${m.avversario}`}
-                                                className="btn-h2h-inline"
-                                              >
-                                                <i className="bi bi-arrow-left-right" style={{ fontSize: '8.5px' }}></i>
-                                                Storico Scontri
-                                              </button>
+                                              <span className="atleta-opponent-text">vs {m.avversario}</span>
                                             </div>
                                             <div
                                               className="match-event-title-scroll"

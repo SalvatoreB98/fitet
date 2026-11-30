@@ -559,17 +559,27 @@ export const MatchDetailModal: React.FC<MatchDetailModalProps> = ({
                 )}
               </div>
             </div>
-            {/* Pulsante Testa a Testa */}
-            <button
-              type="button"
-              className="match-detail-h2h-btn"
-              onClick={() => onOpenHeadToHead({ id: oppResolvedId, name: match.avversario })}
-            >
-              <i className="bi bi-arrow-left-right" />
-              <span>
-                Dati e pronostico IA
-              </span>
-            </button>
+            {/* Azioni rapide avversario: Profilo atleta & Testa a Testa */}
+            <div className="match-detail-actions-row">
+              {onOpenOpponentProfile && (
+                <button
+                  type="button"
+                  className="match-detail-h2h-btn"
+                  onClick={() => onOpenOpponentProfile(oppResolvedId || match.avversario, match.avversario)}
+                >
+                  <i className="bi bi-person-vcard" aria-hidden="true" />
+                  <span>Profilo atleta</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="match-detail-h2h-btn"
+                onClick={() => onOpenHeadToHead({ id: oppResolvedId, name: match.avversario })}
+              >
+                <i className="bi bi-arrow-left-right" aria-hidden="true" />
+                <span>Testa a Testa · IA</span>
+              </button>
+            </div>
             {/* Tabella confronto Rank & Punti */}
             <div className="match-detail-compare-table">
               <div className="match-detail-compare-row">

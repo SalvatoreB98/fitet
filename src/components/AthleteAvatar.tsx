@@ -42,7 +42,8 @@ export const AthleteAvatar: React.FC<AthleteAvatarProps> = ({
     ? (isBig ? '/dark-big-placeholder.png' : '/dark-placeholder.png')
     : (isBig ? '/light-big-placeholder.png' : '/light-placeholder.png');
 
-  const initials = nome
+  const safeNome = typeof nome === 'string' ? nome : String(nome || '');
+  const initials = safeNome
     .split(' ')
     .map((w) => w[0])
     .filter(Boolean)
