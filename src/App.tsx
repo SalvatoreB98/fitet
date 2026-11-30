@@ -1092,11 +1092,30 @@ export const App: React.FC = () => {
       syncFromCurrentUrl();
     };
 
+    // Forza il ricalcolo dei layer `position: fixed` su iOS Safari/PWA
+    // al rientro da blocco schermo o background (bug noto di WebKit).
+    const resyncIosFixedLayers = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'hidden') return;
+      window.requestAnimationFrame(() => {
+        const y = window.scrollY;
+        const x = window.scrollX;
+        if (y > 0) {
+          window.scrollTo({ left: x, top: y - 1, behavior: 'instant' as ScrollBehavior });
+          window.scrollTo({ left: x, top: y, behavior: 'instant' as ScrollBehavior });
+        } else {
+          document.documentElement.style.transform = 'translateZ(0)';
+          void document.documentElement.offsetHeight;
+          document.documentElement.style.transform = '';
+        }
+      });
+    };
+
     // Fallback per le piattaforme che non consegnano il messaggio del service
     // worker (tipicamente PWA iOS): quando l'app torna in primo piano leggiamo
     // l'URL pendente salvato in Cache Storage dal click sulla notifica.
     const handleAppBecameVisible = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      resyncIosFixedLayers();
       void (async () => {
         const pendingUrl = await consumePendingNotificationNavigation();
         if (!pendingUrl) return;
@@ -1106,6 +1125,7 @@ export const App: React.FC = () => {
     };
 
     window.addEventListener('popstate', syncFromCurrentUrl);
+    window.addEventListener('pageshow', resyncIosFixedLayers);
     document.addEventListener('visibilitychange', handleAppBecameVisible);
     window.addEventListener('focus', handleAppBecameVisible);
 
@@ -1120,6 +1140,7 @@ export const App: React.FC = () => {
     }
     return () => {
       window.removeEventListener('popstate', syncFromCurrentUrl);
+      window.removeEventListener('pageshow', resyncIosFixedLayers);
       document.removeEventListener('visibilitychange', handleAppBecameVisible);
       window.removeEventListener('focus', handleAppBecameVisible);
       pendingNavRetryTimers.forEach((timer) => window.clearTimeout(timer));

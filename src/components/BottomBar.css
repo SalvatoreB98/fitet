@@ -14,6 +14,10 @@
   pointer-events: none;
   /* Allows clicks around the pill */
   padding: 0 16px;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
+  -webkit-backface-visibility: hidden;
+  backface-visibility: hidden;
 }
 
 .portal-bottom-bar {
