@@ -2919,32 +2919,36 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                           )}
                         </div>
                       </div>
-                      <h4 className="miei-torneo-title">{item.torneoName}</h4>
-                      <div className="miei-torneo-meta">
-                        <span className="miei-torneo-place">
-                          <i className="bi bi-geo-alt-fill text-primary"></i> {item.luogo}
-                          {item.regione && item.regione !== 'Nazionale' ? ` (${item.regione})` : ''}
-                        </span>
+                      <div className="miei-torneo-main">
+                        <div className="miei-torneo-main-info">
+                          <h4 className="miei-torneo-title">{item.torneoName}</h4>
+                          <div className="miei-torneo-meta">
+                            <span className="miei-torneo-place">
+                              <i className="bi bi-geo-alt-fill text-primary"></i> {item.luogo}
+                              {item.regione && item.regione !== 'Nazionale' ? ` (${item.regione})` : ''}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => goToTorneo(item)}
+                          className="btn btn-primary miei-torneo-goto-btn"
+                          disabled={loadingTorneoKey === item.key}
+                          title="Apri il tabellone e le gare di questo torneo"
+                        >
+                          {loadingTorneoKey === item.key ? (
+                            <>
+                              <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                              <span>Caricamento...</span>
+                            </>
+                          ) : (
+                            <>
+                              <i className="bi bi-diagram-3-fill" aria-hidden="true"></i>
+                              <span>Vai al torneo</span>
+                            </>
+                          )}
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => goToTorneo(item)}
-                        className="btn btn-primary mt-2 w-100 d-flex align-items-center justify-content-center gap-2"
-                        disabled={loadingTorneoKey === item.key}
-                        title="Apri il tabellone e le gare di questo torneo"
-                      >
-                        {loadingTorneoKey === item.key ? (
-                          <>
-                            <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
-                            <span>Caricamento torneo in corso...</span>
-                          </>
-                        ) : (
-                          <>
-                            <i className="bi bi-diagram-3-fill" aria-hidden="true"></i>
-                            <span>Vai al torneo</span>
-                          </>
-                        )}
-                      </button>
                       <div className='text-right' onClick={() => toggleTorneoExpanded(item.key)}
                       >
                         <span className="miei-torneo-expand-hint" >
