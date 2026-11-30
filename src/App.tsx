@@ -223,6 +223,7 @@ export const App: React.FC = () => {
     return [];
   });
   const athleteKeyCounter = useRef(0);
+  const closingAthleteIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     const initialLabel =
@@ -250,16 +251,19 @@ export const App: React.FC = () => {
     });
 
     if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      url.pathname = `/player/${encodeURIComponent(a.id)}`;
-      url.searchParams.delete('player');
-      url.searchParams.delete('atleta');
-      url.searchParams.delete('atletaId');
-      window.history.pushState(
-        { ...(window.history.state || {}), athleteId: a.id, athleteName: a.name, pushedByApp: true },
-        '',
-        url.toString()
-      );
+      const targetPath = `/player/${encodeURIComponent(a.id)}`;
+      if (window.location.pathname !== targetPath) {
+        const url = new URL(window.location.href);
+        url.pathname = targetPath;
+        url.searchParams.delete('player');
+        url.searchParams.delete('atleta');
+        url.searchParams.delete('atletaId');
+        window.history.pushState(
+          { ...(window.history.state || {}), athleteId: a.id, athleteName: a.name, pushedByApp: true },
+          '',
+          url.toString()
+        );
+      }
     }
   };
 
@@ -326,6 +330,7 @@ export const App: React.FC = () => {
     }
 
     if (window.history.state?.athleteId && window.history.state?.pushedByApp) {
+      closingAthleteIdRef.current = top?.id || null;
       window.history.back();
       return;
     }
@@ -1052,7 +1057,22 @@ export const App: React.FC = () => {
 
       // Sync athlete modal stack with URL
       const routePlayer = getAthleteFromUrl();
-      if (routePlayer) {
+      const closingId = closingAthleteIdRef.current;
+      closingAthleteIdRef.current = null;
+
+      if (closingId && routePlayer && routePlayer.id === closingId) {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.pathname = '/';
+        cleanUrl.searchParams.delete('player');
+        cleanUrl.searchParams.delete('atleta');
+        cleanUrl.searchParams.delete('atletaId');
+        window.history.replaceState(
+          { ...(window.history.state || {}), athleteId: null, pushedByApp: false },
+          '',
+          cleanUrl.toString()
+        );
+        setAthleteStack((prev) => prev.slice(0, -1));
+      } else if (routePlayer) {
         setAthleteStack((prev) => {
           const top = prev[prev.length - 1];
           if (top && top.id === routePlayer.id) return prev;

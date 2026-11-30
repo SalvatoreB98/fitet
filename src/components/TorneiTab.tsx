@@ -623,6 +623,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   useEffect(() => {
     const handlePopState = () => {
       if (typeof window === 'undefined') return;
+      if (window.location.pathname.startsWith('/player/')) return;
       const histStep = Number((window.history.state || {}).torneoModalStep || 0);
       if (selectedTorneoRef.current) {
         if (histStep <= 0) {
@@ -1150,6 +1151,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
 
   const pushTorneoModalStep = (step: 1 | 2 | 3) => {
     if (typeof window === 'undefined') return;
+    if (window.location.pathname.startsWith('/player/')) return;
     const current = window.history.state || {};
     if (current.torneoModalStep === step) return;
     window.history.pushState({ ...current, torneoModalStep: step }, '', window.location.href);
