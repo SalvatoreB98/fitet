@@ -2394,7 +2394,7 @@ function renderAnalyticsAdminHtml() {
     }
 
     function renderTrendChart() {
-      if (!lastData) return;
+      if (!lastData || typeof Chart === 'undefined') return;
       const series = lastData.dailySeries || [];
       const canvas = document.getElementById('trendChart');
       const ctx2d = canvas.getContext('2d');
@@ -10139,6 +10139,248 @@ async function checkNewTorneiAndNotify(options = {}) {
   };
 }
 
+// server/services/torneoRegistrationsService.ts
+import { createClient as createClient7 } from "@supabase/supabase-js";
+var BASE_URL2 = "https://portale.fitet.org/risultati/tornei";
+var TABLE_NAME = "torneo_registrations";
+var UPSERT_CHUNK_SIZE = 500;
+function normalizeRegistrationText(value) {
+  return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9\s]/g, " ").replace(/\s+/g, " ").trim().toUpperCase();
+}
+function isMissingTableError(error) {
+  if (!error) return false;
+  return error.code === "42P01" || error.code === "PGRST205" || /could not find the table|does not exist|schema cache/i.test(error.message || "");
+}
+function societiesMatch(rowSocNorm, targetSocNorm) {
+  if (!targetSocNorm || !rowSocNorm) return true;
+  if (rowSocNorm === targetSocNorm) return true;
+  if (rowSocNorm.includes(targetSocNorm) || targetSocNorm.includes(rowSocNorm)) return true;
+  const stopWords = /* @__PURE__ */ new Set(["ASD", "A", "S", "D", "SSD", "TT", "TENNISTAVOLO", "TENNIS", "TAVOLO", "POL", "GS", "US", "SS"]);
+  const tokensA = rowSocNorm.split(" ").filter((w) => w.length > 2 && !stopWords.has(w));
+  const tokensB = new Set(targetSocNorm.split(" ").filter((w) => w.length > 2 && !stopWords.has(w)));
+  if (tokensA.length === 0 || tokensB.size === 0) return true;
+  return tokensA.some((t) => tokensB.has(t));
+}
+var TorneoRegistrationsService = class {
+  supabase = null;
+  constructor() {
+    const url = process.env.SUPABASE_URL;
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
+    if (url && key) {
+      try {
+        this.supabase = createClient7(url, key, {
+          auth: { persistSession: false, autoRefreshToken: false }
+        });
+      } catch (err) {
+        console.error("\u274C [TorneoRegistrations] Errore inizializzazione Supabase:", err);
+        this.supabase = null;
+      }
+    }
+  }
+  isConfigured() {
+    return this.supabase !== null;
+  }
+  /**
+   * Scansiona tutti i tornei FITeT attualmente `in_programma`, estrae gli iscritti
+   * dalle relative gare e aggiorna la tabella `torneo_registrations` su Supabase.
+   *
+   * Progettato per mantenere RAM e CPU minime: processa un torneo alla volta
+   * (concorrenza limitata sulle gare) senza trattenere HTML in memoria.
+   */
+  async syncUpcomingRegistrations(options) {
+    if (!this.supabase) {
+      return {
+        configured: false,
+        upcomingTornei: 0,
+        processedTornei: 0,
+        totalRegistrations: 0,
+        cleanedTornei: 0
+      };
+    }
+    const garaConcurrency = Math.max(1, Math.min(3, options?.garaConcurrency ?? 2));
+    const allTornei = await scanAllTornei(6);
+    const upcoming = allTornei.filter((t) => t.status === "in_programma");
+    const activeKeys = new Set(upcoming.map((t) => t.key));
+    let processedTornei = 0;
+    let totalRegistrations = 0;
+    let tableMissing = false;
+    for (const torneo of upcoming) {
+      if (tableMissing) break;
+      try {
+        const rows = await this.scrapeSingleTorneoRegistrations(torneo, garaConcurrency);
+        if (rows === null) continue;
+        const { error: delErr } = await this.supabase.from(TABLE_NAME).delete().eq("torneo_key", torneo.key);
+        if (delErr) {
+          if (isMissingTableError(delErr)) {
+            tableMissing = true;
+            break;
+          }
+          console.warn(`[TorneoRegistrations] Errore delete ${torneo.key}:`, delErr.message);
+          continue;
+        }
+        for (let i = 0; i < rows.length; i += UPSERT_CHUNK_SIZE) {
+          const chunk = rows.slice(i, i + UPSERT_CHUNK_SIZE);
+          const { error: insErr } = await this.supabase.from(TABLE_NAME).upsert(chunk, { onConflict: "torneo_key,gara_id,athlete_name_norm,societa_norm" });
+          if (insErr) {
+            if (isMissingTableError(insErr)) {
+              tableMissing = true;
+              break;
+            }
+            console.warn(`[TorneoRegistrations] Errore upsert ${torneo.key}:`, insErr.message);
+          }
+        }
+        processedTornei += 1;
+        totalRegistrations += rows.length;
+      } catch (err) {
+        console.warn(`[TorneoRegistrations] Errore sync torneo ${torneo.key}:`, err);
+      }
+    }
+    let cleanedTornei = 0;
+    if (!tableMissing) {
+      cleanedTornei = await this.cleanupFinishedTornei(activeKeys);
+    }
+    return {
+      configured: true,
+      ...tableMissing ? { tableMissing: true } : {},
+      upcomingTornei: upcoming.length,
+      processedTornei,
+      totalRegistrations,
+      cleanedTornei
+    };
+  }
+  async scrapeSingleTorneoRegistrations(torneo, garaConcurrency) {
+    const iscrizioniUrl = `${BASE_URL2}/iscrizioni.php?IDT=${torneo.idt}&COM=${torneo.com}`;
+    let iscrizioniHtml = "";
+    try {
+      iscrizioniHtml = await FitetClient.fetchHtml(iscrizioniUrl);
+    } catch {
+      return null;
+    }
+    const dettaglio = parseDettaglioTorneo(
+      "",
+      iscrizioniHtml,
+      torneo.idt,
+      torneo.com,
+      torneo.anno || 41
+    );
+    const gareIscrizioni = dettaglio.gare.filter((g) => g.mode === "iscrizioni");
+    if (gareIscrizioni.length === 0) return [];
+    const dedup = /* @__PURE__ */ new Map();
+    const nowIso = (/* @__PURE__ */ new Date()).toISOString();
+    let idx = 0;
+    const worker = async () => {
+      while (idx < gareIscrizioni.length) {
+        const gara = gareIscrizioni[idx++];
+        const garaUrl = `${BASE_URL2}/iscrizioni_gara.php?GARA=${encodeURIComponent(
+          gara.garaId
+        )}&IDT=${torneo.idt}&COM=${torneo.com}&ANNO=${gara.anno || torneo.anno || 41}`;
+        try {
+          const garaHtml = await FitetClient.fetchHtml(garaUrl);
+          const parsedGara = parseIscrizioniGara(garaHtml);
+          for (const iscritto of parsedGara.iscritti) {
+            const athleteNameNorm = normalizeRegistrationText(iscritto.nome);
+            if (!athleteNameNorm) continue;
+            const societaNorm = normalizeRegistrationText(iscritto.societa);
+            const dedupKey = `${gara.garaId}__${athleteNameNorm}__${societaNorm}`;
+            if (dedup.has(dedupKey)) continue;
+            dedup.set(dedupKey, {
+              torneo_key: torneo.key,
+              idt: torneo.idt,
+              com: torneo.com,
+              anno: torneo.anno || 41,
+              torneo_titolo: dettaglio.titolo || torneo.categoriaLabel || torneo.luogo || "Torneo FITeT",
+              luogo: torneo.luogo || "",
+              data: torneo.data || "",
+              regione: torneo.regione || "",
+              categoria_label: torneo.categoriaLabel || "",
+              gara_id: String(gara.garaId),
+              gara_nome: gara.nome || parsedGara.titoloGara || "Gara",
+              athlete_name: iscritto.nome,
+              athlete_name_norm: athleteNameNorm,
+              societa: iscritto.societa || "",
+              societa_norm: societaNorm,
+              status_label: iscritto.statusLabel || "Iscritto",
+              updated_at: nowIso
+            });
+          }
+        } catch {
+        }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(garaConcurrency, gareIscrizioni.length) }, () => worker())
+    );
+    return Array.from(dedup.values());
+  }
+  async cleanupFinishedTornei(activeKeys) {
+    if (!this.supabase) return 0;
+    const { data, error } = await this.supabase.from(TABLE_NAME).select("torneo_key");
+    if (error || !data) return 0;
+    const staleKeys = Array.from(
+      new Set(
+        data.map((r) => r.torneo_key).filter((k) => k && !activeKeys.has(k))
+      )
+    );
+    if (staleKeys.length === 0) return 0;
+    const { error: delErr } = await this.supabase.from(TABLE_NAME).delete().in("torneo_key", staleKeys);
+    if (delErr) {
+      console.warn("[TorneoRegistrations] Errore pulizia tornei conclusi:", delErr.message);
+      return 0;
+    }
+    return staleKeys.length;
+  }
+  /**
+   * Legge da Supabase i tornei in programma a cui l'atleta risulta iscritto.
+   * Zero chiamate a FITeT, zero parsing HTML.
+   */
+  async getUpcomingForAthlete(athleteName, societa) {
+    if (!this.supabase) return [];
+    const nameNorm = normalizeRegistrationText(athleteName);
+    if (!nameNorm) return [];
+    const { data, error } = await this.supabase.from(TABLE_NAME).select(
+      "torneo_key, idt, com, anno, torneo_titolo, luogo, data, regione, categoria_label, gara_id, gara_nome, societa, societa_norm, status_label"
+    ).eq("athlete_name_norm", nameNorm);
+    if (error) {
+      if (!isMissingTableError(error)) {
+        console.warn("[TorneoRegistrations] Errore lettura iscrizioni atleta:", error.message);
+      }
+      return [];
+    }
+    const rows = data || [];
+    const socNorm = normalizeRegistrationText(societa || "");
+    const filtered = socNorm ? rows.filter((r) => societiesMatch(r.societa_norm || "", socNorm)) : rows;
+    const grouped = /* @__PURE__ */ new Map();
+    for (const row of filtered) {
+      let entry = grouped.get(row.torneo_key);
+      if (!entry) {
+        entry = {
+          torneoKey: row.torneo_key,
+          idt: row.idt,
+          com: row.com,
+          anno: row.anno,
+          torneoNome: row.torneo_titolo,
+          luogo: row.luogo,
+          data: row.data,
+          regione: row.regione,
+          categoriaLabel: row.categoria_label,
+          gare: []
+        };
+        grouped.set(row.torneo_key, entry);
+      }
+      if (!entry.gare.some((g) => g.garaId === row.gara_id)) {
+        entry.gare.push({
+          garaId: row.gara_id,
+          garaNome: row.gara_nome,
+          statusLabel: row.status_label || "Iscritto",
+          societa: row.societa || ""
+        });
+      }
+    }
+    return Array.from(grouped.values());
+  }
+};
+var torneoRegistrationsService = new TorneoRegistrationsService();
+
 // server/services/cronJobs.ts
 async function runRankingCheck() {
   const idClass = await getLatestIdClass(true, false);
@@ -10171,6 +10413,9 @@ async function runTorneiCheck(options = {}) {
 }
 async function runVideoSync() {
   return youtubeSyncService.syncAllChannels();
+}
+async function runTorneiRegistrationsSync() {
+  return torneoRegistrationsService.syncUpcomingRegistrations();
 }
 
 // server/parsers/refertoParser.ts
@@ -11129,7 +11374,7 @@ app.use((req, res, next) => {
   res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   res.setHeader("Content-Security-Policy", [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' https://va.vercel-scripts.com",
+    "script-src 'self' 'unsafe-inline' https://va.vercel-scripts.com https://cdn.jsdelivr.net",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob: https:",
@@ -13056,6 +13301,36 @@ app.get("/api/push/check-tornei", async (req, res) => {
     });
   }
 });
+app.get("/api/tornei/mie-iscrizioni", async (req, res) => {
+  const nome = (req.query.nome || "").trim();
+  const societa = (req.query.societa || "").trim();
+  if (!nome) {
+    return res.json({ tornei: [] });
+  }
+  try {
+    const tornei = await torneoRegistrationsService.getUpcomingForAthlete(nome, societa || void 0);
+    res.setHeader("Cache-Control", "public, max-age=120, stale-while-revalidate=300");
+    return res.json({ tornei });
+  } catch (error) {
+    console.warn("[Tornei] Errore lettura mie-iscrizioni:", error?.message || error);
+    return res.json({ tornei: [] });
+  }
+});
+app.get("/api/tornei/sync-iscrizioni", async (req, res) => {
+  if (!isPushCronAuthorized(req)) {
+    return res.status(401).json({ error: "Non autorizzato." });
+  }
+  try {
+    const result = await runTorneiRegistrationsSync();
+    return res.json({ success: true, ...result });
+  } catch (error) {
+    console.error("[TorneoRegistrations] Errore sync iscrizioni:", error);
+    return res.status(500).json({
+      error: "Errore durante la sincronizzazione delle iscrizioni tornei.",
+      details: error?.message
+    });
+  }
+});
 app.all(["/api/videos/sync", "/api/sync-youtube"], async (req, res) => {
   if (!isPushCronAuthorized(req)) {
     return res.status(401).json({ error: "Non autorizzato." });
@@ -13663,6 +13938,13 @@ var CRON_JOBS = [
     description: "Sincronizza i video dei canali YouTube",
     isRunning: false,
     run: () => runVideoSync()
+  },
+  {
+    name: "sync-tornei-registrations",
+    schedule: "15 */4 * * *",
+    description: "Indicizza gli iscritti ai tornei FITeT in programma su Supabase",
+    isRunning: false,
+    run: () => runTorneiRegistrationsSync()
   }
 ];
 var scheduledTasks = /* @__PURE__ */ new Map();

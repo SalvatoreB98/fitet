@@ -13,6 +13,7 @@ import {
   TorneiResponse,
   TorneoDettaglioResponse,
   TorneoGaraDettaglioResponse,
+  UpcomingTorneoRegistration,
   SocietaDettaglio,
   SocietaStagione,
   SocietaDetectResponse,
@@ -673,6 +674,28 @@ export async function fetchTorneoDettaglio(
     refresh,
     FRESH_TTL_MS.torneoDettaglio
   );
+}
+
+export async function fetchMyTorneiRegistrations(
+  nome: string,
+  societa?: string
+): Promise<UpcomingTorneoRegistration[]> {
+  const cleanName = nome.trim();
+  if (!cleanName) return [];
+
+  const params = new URLSearchParams({ nome: cleanName });
+  if (societa && societa.trim()) {
+    params.set('societa', societa.trim());
+  }
+
+  try {
+    const res = await fetch(`${API_BASE}/tornei/mie-iscrizioni?${params.toString()}`);
+    if (!res.ok) return [];
+    const json = await res.json();
+    return Array.isArray(json?.tornei) ? json.tornei : [];
+  } catch {
+    return [];
+  }
 }
 
 export async function fetchTorneoGara(

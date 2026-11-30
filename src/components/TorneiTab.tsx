@@ -6,6 +6,8 @@ import {
   TorneoDettaglioResponse,
   TorneoGaraLink,
   TorneoGaraDettaglioResponse,
+  UpcomingGaraRegistration,
+  UpcomingTorneoRegistration,
 } from '../types/fitet';
 import {
   getTorneoCategoryByKey,
@@ -17,6 +19,7 @@ import {
   fetchTorneoDettaglio,
   fetchTorneoGara,
   fetchIscrittiCurrentPoints,
+  fetchMyTorneiRegistrations,
 } from '../services/api';
 import { AthleteAvatar } from './AthleteAvatar';
 import { MarqueeText } from './MarqueeText';
@@ -66,11 +69,12 @@ export interface MyTorneoGroupItem {
   data: string;
   luogo: string;
   regione: string;
-  status: 'disputato';
+  status: 'disputato' | 'in_programma';
   partite: PartitaRankingTorneo[];
   vittorie: number;
   sconfitte: number;
   gare: string[];
+  upcomingGare?: UpcomingGaraRegistration[];
   matchedTorneo?: TorneoItem;
 }
 
@@ -196,6 +200,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   const [myPlayerId, setMyPlayerId] = useState<string | null>(() => getMyPlayerId());
   const [myPlayerName, setMyPlayerName] = useState<string>(() => getMyPlayerName() || '');
   const [myAthleteDetail, setMyAthleteDetail] = useState<DettaglioAtleta | null>(null);
+  const [myUpcomingRegistrations, setMyUpcomingRegistrations] = useState<UpcomingTorneoRegistration[]>([]);
   const [myTorneiLoading, setMyTorneiLoading] = useState<boolean>(false);
   const [myTorneiError, setMyTorneiError] = useState<string | null>(null);
   const [myMapSelection, setMyMapSelection] = useState<TorneiMapSelection>(EMPTY_MAP_SELECTION);
@@ -242,15 +247,23 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     try {
       const detail = await fetchAtleta(playerId);
       setMyAthleteDetail(detail);
+      const resolvedName = detail.anagrafica?.nome || myPlayerName;
       if (detail.anagrafica?.nome) {
         setMyPlayerName(detail.anagrafica.nome);
+      }
+      if (resolvedName) {
+        fetchMyTorneiRegistrations(resolvedName, detail.anagrafica?.societa)
+          .then((regs) => setMyUpcomingRegistrations(regs))
+          .catch(() => setMyUpcomingRegistrations([]));
+      } else {
+        setMyUpcomingRegistrations([]);
       }
     } catch (err: any) {
       setMyTorneiError(err?.message || 'Impossibile caricare i tornei del giocatore');
     } finally {
       setMyTorneiLoading(false);
     }
-  }, []);
+  }, [myPlayerName]);
 
   const allKnownTornei: TorneoItem[] = useMemo(() => {
     if (!data?.sections) return [];
@@ -433,6 +446,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     if (!isActive) return;
     if (!myPlayerId) {
       setMyAthleteDetail(null);
+      setMyUpcomingRegistrations([]);
       setMyTorneiLoading(false);
       return;
     }
@@ -686,8 +700,8 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   }, [searchFilteredSections, statusFilter]);
 
   const myTornei: MyTorneoGroupItem[] = useMemo(() => {
-    const torneiList = myAthleteDetail?.partiteRanking?.tornei;
-    if (!torneiList || torneiList.length === 0) return [];
+    const torneiList = myAthleteDetail?.partiteRanking?.tornei || [];
+    if (torneiList.length === 0 && myUpcomingRegistrations.length === 0) return [];
 
     // allKnownTornei is available from component scope
 
@@ -807,7 +821,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       });
     });
 
-    return result.sort((a, b) => {
+    const playedTornei = result.sort((a, b) => {
       const parseDate = (d: string) => {
         const parts = d.split('/');
         if (parts.length === 3) {
@@ -817,7 +831,67 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       };
       return parseDate(b.data) - parseDate(a.data);
     });
-  }, [myAthleteDetail, data]);
+
+    const upcomingItems: MyTorneoGroupItem[] = [];
+    for (const reg of myUpcomingRegistrations) {
+      const alreadyPlayed = playedTornei.some((p) => {
+        if (p.matchedTorneo && p.matchedTorneo.idt === reg.idt && p.matchedTorneo.com === reg.com) {
+          return true;
+        }
+        return Boolean(
+          reg.data &&
+            p.data === reg.data &&
+            reg.luogo &&
+            p.torneoName.toLowerCase().includes(reg.luogo.toLowerCase())
+        );
+      });
+      if (alreadyPlayed) continue;
+
+      const matched =
+        allKnownTornei.find((t) => t.idt === reg.idt && t.com === reg.com) ||
+        ({
+          idt: reg.idt,
+          com: reg.com,
+          anno: reg.anno || 41,
+          tipo: 0,
+          data: reg.data,
+          luogo: reg.luogo || 'Italia',
+          regione: reg.regione || 'Nazionale',
+          categoriaLabel: reg.categoriaLabel || undefined,
+          titolo: reg.torneoNome,
+          status: 'in_programma',
+          href: `https://portale.fitet.org/risultati/tornei/iscrizioni.php?IDT=${reg.idt}&COM=${reg.com}`,
+        } as TorneoItem);
+
+      upcomingItems.push({
+        key: `upcoming_${reg.torneoKey}`,
+        torneoName: reg.torneoNome,
+        data: reg.data,
+        luogo: reg.luogo || 'Italia',
+        regione: getCanonicalRegionName(reg.regione || 'Nazionale'),
+        status: 'in_programma',
+        partite: [],
+        vittorie: 0,
+        sconfitte: 0,
+        gare: reg.gare.map((g) => g.garaNome),
+        upcomingGare: reg.gare,
+        matchedTorneo: matched,
+      });
+    }
+
+    upcomingItems.sort((a, b) => {
+      const parseDate = (d: string) => {
+        const parts = d.split('/');
+        if (parts.length === 3) {
+          return new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0])).getTime();
+        }
+        return Number.MAX_SAFE_INTEGER;
+      };
+      return parseDate(a.data) - parseDate(b.data);
+    });
+
+    return [...upcomingItems, ...playedTornei];
+  }, [myAthleteDetail, myUpcomingRegistrations, allKnownTornei, data]);
 
   const myDistinctRegions = useMemo(() => {
     const set = new Set<string>();
@@ -2728,7 +2802,14 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
 
           <div className="miei-summary-strip">
             <span>
-              {myTornei.length} {myTornei.length === 1 ? 'torneo' : 'tornei'} disputati
+              {(() => {
+                const playedCount = myTornei.filter((t) => t.status === 'disputato').length;
+                const upcomingCount = myTornei.filter((t) => t.status === 'in_programma').length;
+                const playedText = `${playedCount} ${playedCount === 1 ? 'torneo disputato' : 'tornei disputati'}`;
+                return upcomingCount > 0
+                  ? `${playedText} · ${upcomingCount} in programma`
+                  : playedText;
+              })()}
             </span>
             <div className="miei-summary-pills">
               <span className="miei-summary-pill">
@@ -2796,12 +2877,20 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                           <i className="bi bi-calendar3"></i> {item.data}
                         </span>
                         <div className="miei-torneo-badges">
-                          <span className="miei-wl-badge is-win">
-                            {item.vittorie}V
-                          </span>
-                          <span className="miei-wl-badge is-loss">
-                            {item.sconfitte}S
-                          </span>
+                          {item.status === 'in_programma' ? (
+                            <span className="miei-wl-badge is-upcoming">
+                              <i className="bi bi-calendar-check"></i> Iscritto
+                            </span>
+                          ) : (
+                            <>
+                              <span className="miei-wl-badge is-win">
+                                {item.vittorie}V
+                              </span>
+                              <span className="miei-wl-badge is-loss">
+                                {item.sconfitte}S
+                              </span>
+                            </>
+                          )}
                         </div>
                       </div>
                       <h4 className="miei-torneo-title">{item.torneoName}</h4>
@@ -2833,12 +2922,54 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                       <div className='text-right' onClick={() => toggleTorneoExpanded(item.key)}
                       >
                         <span className="miei-torneo-expand-hint" >
-                          <span>{isExpanded ? 'Nascondi partite' : `Anteprima ${item.partite.length} partite`}</span>
+                          <span>
+                            {item.status === 'in_programma'
+                              ? isExpanded
+                                ? 'Nascondi gare'
+                                : `Gare iscritte (${item.upcomingGare?.length || item.gare.length})`
+                              : isExpanded
+                                ? 'Nascondi partite'
+                                : `Anteprima ${item.partite.length} partite`}
+                          </span>
                           <i className={`bi bi-chevron-${isExpanded ? 'up' : 'down'}`}></i>
                         </span>
                       </div>
                     </div>
-                    {isExpanded && (
+                    {isExpanded && item.status === 'in_programma' && (
+                      <div className="miei-torneo-body">
+                        <div className="miei-matches-table-wrap">
+                          <table className="miei-matches-table">
+                            <thead>
+                              <tr>
+                                <th>Gara</th>
+                                <th>Stato</th>
+                                <th></th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {(item.upcomingGare || []).map((g) => (
+                                <tr key={g.garaId}>
+                                  <td className="miei-match-gara">{g.garaNome}</td>
+                                  <td>
+                                    <span className="miei-wl-badge is-upcoming">{g.statusLabel}</span>
+                                  </td>
+                                  <td className="text-right">
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm btn-outline-primary"
+                                      onClick={() => goToTorneo(item, g.garaNome, 'iscritti')}
+                                    >
+                                      Iscritti
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+                    {isExpanded && item.status === 'disputato' && (
                       <div className="miei-torneo-body">
                         <div className="miei-matches-table-wrap">
                           <table className="miei-matches-table">

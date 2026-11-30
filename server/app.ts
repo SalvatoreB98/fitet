@@ -42,7 +42,9 @@ import {
     runMatchdayCheck,
     runTorneiCheck,
     runVideoSync,
+    runTorneiRegistrationsSync,
 } from './services/cronJobs';
+import { torneoRegistrationsService } from './services/torneoRegistrationsService';
 import {
     notifyObservedChampionshipIfNeeded,
     invalidateSubscribedChampionshipsCache,
@@ -2604,6 +2606,42 @@ app.get('/api/push/check-tornei', async (req, res) => {
         return res.status(500).json({
             error: 'Errore durante il controllo dei nuovi tornei.',
             details: error.message,
+        });
+    }
+});
+
+// Legge da Supabase i tornei in programma a cui l'atleta risulta iscritto (zero scraping live)
+app.get('/api/tornei/mie-iscrizioni', async (req, res) => {
+    const nome = ((req.query.nome as string) || '').trim();
+    const societa = ((req.query.societa as string) || '').trim();
+    if (!nome) {
+        return res.json({ tornei: [] });
+    }
+
+    try {
+        const tornei = await torneoRegistrationsService.getUpcomingForAthlete(nome, societa || undefined);
+        res.setHeader('Cache-Control', 'public, max-age=120, stale-while-revalidate=300');
+        return res.json({ tornei });
+    } catch (error: any) {
+        console.warn('[Tornei] Errore lettura mie-iscrizioni:', error?.message || error);
+        return res.json({ tornei: [] });
+    }
+});
+
+// Trigger manuale/cron per sincronizzare gli iscritti ai tornei in programma su Supabase
+app.get('/api/tornei/sync-iscrizioni', async (req, res) => {
+    if (!isPushCronAuthorized(req)) {
+        return res.status(401).json({ error: 'Non autorizzato.' });
+    }
+
+    try {
+        const result = await runTorneiRegistrationsSync();
+        return res.json({ success: true, ...result });
+    } catch (error: any) {
+        console.error('[TorneoRegistrations] Errore sync iscrizioni:', error);
+        return res.status(500).json({
+            error: 'Errore durante la sincronizzazione delle iscrizioni tornei.',
+            details: error?.message,
         });
     }
 });

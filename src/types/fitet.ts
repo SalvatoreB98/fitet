@@ -577,6 +577,26 @@ export interface TorneoDettaglioResponse {
   gare: TorneoGaraLink[];
 }
 
+export interface UpcomingGaraRegistration {
+  garaId: string;
+  garaNome: string;
+  statusLabel: string;
+  societa: string;
+}
+
+export interface UpcomingTorneoRegistration {
+  torneoKey: string;
+  idt: number;
+  com: number;
+  anno: number;
+  torneoNome: string;
+  luogo: string;
+  data: string;
+  regione: string;
+  categoriaLabel: string;
+  gare: UpcomingGaraRegistration[];
+}
+
 export interface TorneoIscrittoItem {
   posizione: number;
   nome: string;

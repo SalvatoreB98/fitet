@@ -5,6 +5,7 @@ import {
     runMatchdayCheck,
     runTorneiCheck,
     runVideoSync,
+    runTorneiRegistrationsSync,
 } from './cronJobs';
 
 /**
@@ -61,6 +62,13 @@ export const CRON_JOBS: CronJob[] = [
         description: 'Sincronizza i video dei canali YouTube',
         isRunning: false,
         run: () => runVideoSync(),
+    },
+    {
+        name: 'sync-tornei-registrations',
+        schedule: '15 */4 * * *',
+        description: 'Indicizza gli iscritti ai tornei FITeT in programma su Supabase',
+        isRunning: false,
+        run: () => runTorneiRegistrationsSync(),
     },
 ];
 

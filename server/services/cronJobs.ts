@@ -17,6 +17,10 @@ import {
     type CheckNewTorneiResult,
 } from './torneiNotificationService';
 import { youtubeSyncService } from './youtubeSyncService';
+import {
+    torneoRegistrationsService,
+    type SyncRegistrationsResult,
+} from './torneoRegistrationsService';
 
 /**
  * Runner condivisi tra lo scheduler node-cron e le route HTTP /api/push/*.
@@ -80,4 +84,8 @@ export async function runTorneiCheck(
 
 export async function runVideoSync(): Promise<VideoSyncResult> {
     return youtubeSyncService.syncAllChannels();
+}
+
+export async function runTorneiRegistrationsSync(): Promise<SyncRegistrationsResult> {
+    return torneoRegistrationsService.syncUpcomingRegistrations();
 }
