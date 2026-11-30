@@ -358,6 +358,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       }
 
       // 2. Prepara lo stato della modale (apre la modal-torneo-detail-card)
+      pushTorneoModalStep(1);
       setSelectedTorneo(torneo);
       setTorneoDettaglio(null);
       setDettaglioError(null);
@@ -409,6 +410,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
 
       // 5. Se trovata la gara, chiama l'API /api/tornei/gara e apre la schermata della gara
       if (matchedGara) {
+        pushTorneoModalStep(2);
         setSelectedGara(matchedGara);
         setLoadingGara(true);
         try {
@@ -621,6 +623,23 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   useEffect(() => {
     const handlePopState = () => {
       if (typeof window === 'undefined') return;
+      const histStep = Number((window.history.state || {}).torneoModalStep || 0);
+      if (selectedTorneoRef.current) {
+        if (histStep <= 0) {
+          backToTornei(true);
+          return;
+        }
+        if (garaPhaseTabRef.current && histStep < 3) {
+          setIsModalFullscreen(false);
+          setGaraPhaseTab(null);
+        }
+        if (selectedGaraRef.current && histStep < 2) {
+          setSelectedGara(null);
+          setGaraData(null);
+          setGaraSearchQuery('');
+        }
+      }
+
       const p = new URLSearchParams(window.location.search);
       const v = p.get('view');
       if (v === 'tornei' || !v) {
@@ -1095,6 +1114,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
 
   // Load a single tournament's detail (gare list)
   const handleSelectTorneo = async (torneo: TorneoItem) => {
+    pushTorneoModalStep(1);
     setSelectedTorneo(torneo);
     setTorneoDettaglio(null);
     setDettaglioError(null);
@@ -1122,7 +1142,18 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   allKnownTorneiRef.current = allKnownTornei;
   const selectedTorneoRef = useRef(selectedTorneo);
   selectedTorneoRef.current = selectedTorneo;
+  const selectedGaraRef = useRef(selectedGara);
+  selectedGaraRef.current = selectedGara;
+  const garaPhaseTabRef = useRef(garaPhaseTab);
+  garaPhaseTabRef.current = garaPhaseTab;
   const lastAutoOpenedTorneoKeyRef = useRef<string | null>(null);
+
+  const pushTorneoModalStep = (step: 1 | 2 | 3) => {
+    if (typeof window === 'undefined') return;
+    const current = window.history.state || {};
+    if (current.torneoModalStep === step) return;
+    window.history.pushState({ ...current, torneoModalStep: step }, '', window.location.href);
+  };
 
   useEffect(() => {
     const tryOpenTorneoFromUrl = () => {
@@ -1193,6 +1224,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
 
   // Open a gara: load its data and stop on the phase-choice screen
   const handleOpenGara = async (gara: TorneoGaraLink) => {
+    pushTorneoModalStep(2);
     setSelectedGara(gara);
     setGaraData(null);
     setGaraPhaseTab(null);
@@ -1252,6 +1284,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   };
 
   const handleOpenPhase = (phase: GaraPhase) => {
+    pushTorneoModalStep(3);
     setGaraPhaseTab(phase);
     if (phase === 'iscritti') {
       setGaraSearchQuery('');
@@ -1329,7 +1362,8 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     };
   }, [garaData?.idt, garaData?.garaId, garaData?.iscritti?.length]);
 
-  const backToTornei = () => {
+  const backToTornei = (fromPopState?: boolean | React.MouseEvent) => {
+    const isPop = fromPopState === true;
     lastAutoOpenedTorneoKeyRef.current = null;
     setIsModalFullscreen(false);
     setSelectedTorneo(null);
@@ -1358,11 +1392,19 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       if (changed) {
         window.history.replaceState(window.history.state, '', url.toString());
       }
+      const histStep = Number((window.history.state || {}).torneoModalStep || 0);
+      if (!isPop && histStep > 0) {
+        window.history.go(-histStep);
+      }
     }
     scrollToRoot();
   };
 
   const backToTorneo = () => {
+    if (typeof window !== 'undefined' && Number((window.history.state || {}).torneoModalStep || 0) >= 2) {
+      window.history.back();
+      return;
+    }
     setIsModalFullscreen(false);
     setSelectedGara(null);
     setGaraData(null);
@@ -1372,6 +1414,10 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   };
 
   const backToGara = () => {
+    if (typeof window !== 'undefined' && Number((window.history.state || {}).torneoModalStep || 0) >= 3) {
+      window.history.back();
+      return;
+    }
     setIsModalFullscreen(false);
     setGaraPhaseTab(null);
     scrollToRoot();
