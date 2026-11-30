@@ -77,7 +77,9 @@ export const SquadraModal: React.FC<SquadraModalProps> = ({
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [rosterFilter, setRosterFilter] = useState<'all' | 'singolo' | 'doppio'>('all');
-  const [rosterViewMode, setRosterViewMode] = useState<'card' | 'list'>('card');
+  const [rosterViewMode, setRosterViewMode] = useState<'card' | 'list'>(() =>
+    typeof window !== 'undefined' && window.innerWidth <= 600 ? 'card' : 'list'
+  );
 
   const loadData = async (force = false) => {
     if (force) setRefreshing(true);
@@ -284,7 +286,9 @@ export const SquadraModal: React.FC<SquadraModalProps> = ({
                   </div>
                 </div>
               )}
-
+              <h4 className="squadra-section-title">
+                Statistiche
+              </h4>
               {/* Summary Highlight Card in the exact style of overview-stats-card */}
               <div className="overview-stats-card" style={{ marginBottom: '18px' }}>
                 <div className="overview-stats-row">
@@ -355,9 +359,7 @@ export const SquadraModal: React.FC<SquadraModalProps> = ({
               {/* Roster Section Header */}
               <div className="squadra-section-header">
                 <div>
-                  <h4 className="squadra-section-title">
-                    Statistiche Individuali
-                  </h4>
+
                   <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
                     Clicca su un atleta per visualizzare la scheda anagrafica federale e lo storico punti
                   </div>
