@@ -48,10 +48,19 @@ function normalizeClubName(club?: string): string {
     .trim();
 }
 
-function isConfirmedStatus(statusLabel?: string): boolean {
-  const s = (statusLabel || '').trim().toLowerCase();
+function isConfirmedPlayer(player: TorneoIscrittoItem): boolean {
+  if (!Number.isFinite(player.posizione) || player.posizione <= 0) return false;
+  if (/\(\s*rinuncia\s*\)/i.test(player.nome || '')) return false;
+  const s = (player.statusLabel || '').trim().toLowerCase();
   if (!s) return true;
-  if (s.includes('riserva') || s.includes('ritirat') || s.includes('non ammess') || s.includes('esclus')) {
+  if (
+    s.includes('rinuncia') ||
+    s.includes('riserva') ||
+    s.includes('ritirat') ||
+    s.includes('non ammess') ||
+    s.includes('esclus') ||
+    s.includes('cancellat')
+  ) {
     return false;
   }
   return s.includes('ammesso') || s.includes('iscritto');
@@ -124,7 +133,7 @@ export function simulateTournamentGroups(
   const groupSize: 4 | 3 = options?.groupSize === 3 ? 3 : 4;
   const shuffleTies = Boolean(options?.shuffleTies);
 
-  const confirmed = players.filter((p) => isConfirmedStatus(p.statusLabel));
+  const confirmed = players.filter((p) => isConfirmedPlayer(p));
   const totalConfirmed = confirmed.length;
 
   if (totalConfirmed === 0) {

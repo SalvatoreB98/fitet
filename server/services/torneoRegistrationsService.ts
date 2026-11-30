@@ -248,6 +248,7 @@ class TorneoRegistrationsService {
           const parsedGara = parseIscrizioniGara(garaHtml);
 
           for (const iscritto of parsedGara.iscritti) {
+            if (iscritto.posizione <= 0 || /rinuncia/i.test(iscritto.statusLabel || '')) continue;
             const athleteNameNorm = normalizeRegistrationText(iscritto.nome);
             if (!athleteNameNorm) continue;
 

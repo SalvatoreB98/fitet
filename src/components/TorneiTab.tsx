@@ -1419,12 +1419,41 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     return parseInt((item.punti || '').replace(/\./g, '').replace(/[^\d-]/g, ''), 10) || 0;
   };
 
+  const isIscrittoRinuncia = (item: {
+    posizione: number;
+    nome: string;
+    statusClass?: string;
+    statusLabel?: string;
+  }): boolean =>
+    !Number.isFinite(item.posizione) ||
+    item.posizione <= 0 ||
+    /\(\s*rinuncia\s*\)/i.test(item.nome || '') ||
+    /rinuncia|cancellat/i.test(item.statusLabel || '') ||
+    item.statusClass === 'dettagli_wd';
+
+  const activeIscritti = useMemo(
+    () => (garaData?.iscritti || []).filter((i) => !isIscrittoRinuncia(i)),
+    [garaData?.iscritti]
+  );
+
+  const filteredRinunce = useMemo(() => {
+    const rinunce = (garaData?.iscritti || []).filter((i) => isIscrittoRinuncia(i));
+    const q = garaSearchQuery.toLowerCase().trim();
+    if (!q) return rinunce;
+    return rinunce.filter(
+      (i) =>
+        i.nome.toLowerCase().includes(q) ||
+        i.societa.toLowerCase().includes(q) ||
+        i.statusLabel.toLowerCase().includes(q)
+    );
+  }, [garaData?.iscritti, garaSearchQuery]);
+
   const filteredIscritti = useMemo(() => {
-    if (!garaData?.iscritti) return [];
+    if (activeIscritti.length === 0) return [];
     const q = garaSearchQuery.toLowerCase().trim();
     const filtered = !q
-      ? [...garaData.iscritti]
-      : garaData.iscritti.filter(
+      ? [...activeIscritti]
+      : activeIscritti.filter(
         (i) =>
           i.nome.toLowerCase().includes(q) ||
           i.societa.toLowerCase().includes(q) ||
@@ -1450,7 +1479,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     });
 
     return filtered;
-  }, [garaData?.iscritti, garaSearchQuery, iscrittiSortField, iscrittiSortDir]);
+  }, [activeIscritti, garaSearchQuery, iscrittiSortField, iscrittiSortDir]);
 
   const currentGaraKey = selectedGara
     ? `${selectedGara.idt}_${selectedGara.com}_${selectedGara.garaId}`
@@ -1572,14 +1601,14 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
         {
           key: 'iscritti',
           title: 'Iscritti',
-          description: `${garaData.iscritti.length} ${garaData.iscritti.length === 1 ? 'iscritto' : 'iscritti'} • Elenco partecipanti`,
+          description: `${activeIscritti.length} ${activeIscritti.length === 1 ? 'iscritto' : 'iscritti'} • Elenco partecipanti`,
         },
       ];
-      if (garaData.iscritti.length > 0) {
+      if (activeIscritti.length > 0) {
         phases.push({
           key: 'simulazione',
           title: 'Simula Gironi',
-          description: `Anteprima gironi da ${garaData.iscritti.length} iscritti • Regolamento FITeT`,
+          description: `Anteprima gironi da ${activeIscritti.length} iscritti • Regolamento FITeT`,
         });
       }
       return phases;
@@ -2253,10 +2282,10 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                 </div>
 
                 <span className="tornei-section-count">
-                  {filteredIscritti.length} / {garaData.iscritti.length}
+                  {filteredIscritti.length} / {activeIscritti.length}
                 </span>
 
-                {garaData.iscritti.length > 0 && (
+                {activeIscritti.length > 0 && (
                   <button
                     type="button"
                     className="tornei-sort-pill is-active sim-launch-btn"
@@ -2443,6 +2472,60 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                 ) : (
                   <div className="tornei-empty-box">
                     Nessun iscritto pubblicato al momento per questa gara.
+                  </div>
+                )}
+
+                {filteredRinunce.length > 0 && (
+                  <div className="mt-3">
+                    <div className="tornei-section-head">
+                      <h3>Rinunce</h3>
+                      <span className="tornei-section-count">{filteredRinunce.length}</span>
+                    </div>
+                    <div className="table-responsive tornei-table-wrap">
+                      <table className="tornei-table">
+                        <tbody>
+                          {filteredRinunce.map((rin, rIdx) => (
+                            <tr
+                              key={`rinuncia-${rIdx}-${rin.nome}`}
+                              className="tornei-table-row"
+                              onClick={() => handleAthleteClick(rin.atletaId, rin.nome)}
+                            >
+                              <td className="td-rank">
+                                <span className="rank-badge rank-badge-default">—</span>
+                              </td>
+                              <td className="td-athlete">
+                                <div className="athlete-row-cell">
+                                  <AthleteAvatar
+                                    atletaId={rin.atletaId || undefined}
+                                    nome={rin.nome}
+                                    size={28}
+                                    className="tornei-avatar"
+                                  />
+                                  <div className="athlete-name-cell">
+                                    <button
+                                      type="button"
+                                      className="athlete-link-btn"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleAthleteClick(rin.atletaId, rin.nome);
+                                      }}
+                                    >
+                                      <MarqueeText text={rin.nome} className="athlete-link-text" />
+                                      <i className="bi bi-arrow-up-right athlete-link-arrow"></i>
+                                    </button>
+                                    <div className="athlete-mobile-meta show-xs">{rin.societa}</div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="td-club hide-xs">{rin.societa}</td>
+                              <td className="td-cat text-center">
+                                <span className="torneo-iscritto-status is-wd">Rinuncia</span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>

@@ -9228,14 +9228,20 @@ function parseIscrizioniGara(html, athleteMapping) {
     const tds = $(tr).find("td");
     if (tds.length < 5) return;
     const posText = cleanText2($(tds[0]).text());
+    const rawCellText = cleanText2($(tds[1]).text());
     const nameP = $(tds[1]).find("p").first();
-    const nome = cleanText2(nameP.length ? nameP.text() : $(tds[1]).text());
+    const rawNameText = cleanText2(nameP.length ? nameP.text() : rawCellText);
+    const hasRinunciaText = /\(\s*rinuncia\s*\)/i.test(rawCellText) || /\(\s*rinuncia\s*\)/i.test(rawNameText);
+    const nome = rawNameText.replace(/\(\s*rinuncia\s*\)/gi, "").replace(/\s+/g, " ").trim();
     if (!nome || /^nome atleta$/i.test(nome)) return;
-    const statusClass = (nameP.attr("class") || "dettagli").trim();
+    const hasValidPos = /^\d+$/.test(posText);
+    const rawStatusClass = (nameP.attr("class") || "dettagli").trim();
+    const isRinuncia = hasRinunciaText || !hasValidPos || rawStatusClass === "dettagli_wd";
+    const statusClass = isRinuncia ? "dettagli_wd" : rawStatusClass;
     const punti = cleanText2($(tds[3]).text());
     const puntiIscrizione = parseInt(punti.replace(/\./g, "").replace(/[^\d-]/g, ""), 10) || 0;
     const societa = formatSocietyName(cleanText2($(tds[4]).text()));
-    const posizione = parseInt(posText, 10) || iscritti.length + 1;
+    const posizione = hasValidPos ? parseInt(posText, 10) : 0;
     iscritti.push({
       posizione,
       nome,
@@ -9245,7 +9251,7 @@ function parseIscrizioniGara(html, athleteMapping) {
       puntiClassificaAttuale: null,
       societa,
       statusClass,
-      statusLabel: STATUS_LABELS[statusClass] || "Iscritto"
+      statusLabel: hasRinunciaText || !hasValidPos ? "Rinuncia" : STATUS_LABELS[statusClass] || "Iscritto"
     });
   });
   return { titoloGara, maxIscritti, iscritti };
@@ -10286,6 +10292,7 @@ var TorneoRegistrationsService = class {
           const garaHtml = await FitetClient.fetchHtml(garaUrl);
           const parsedGara = parseIscrizioniGara(garaHtml);
           for (const iscritto of parsedGara.iscritti) {
+            if (iscritto.posizione <= 0 || /rinuncia/i.test(iscritto.statusLabel || "")) continue;
             const athleteNameNorm = normalizeRegistrationText(iscritto.nome);
             if (!athleteNameNorm) continue;
             const societaNorm = normalizeRegistrationText(iscritto.societa);
