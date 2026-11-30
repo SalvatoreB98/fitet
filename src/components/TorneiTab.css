@@ -1962,3 +1962,210 @@
   letter-spacing: 2px;
   font-size: 0.85rem;
 }
+
+/* ==========================================================================
+   Simulazione Gironi (Minimal Flat Mobile-First)
+   ========================================================================== */
+
+.sim-launch-btn {
+  gap: 6px;
+}
+
+.sim-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sim-search {
+  flex: 1 1 200px;
+  min-width: 180px;
+}
+
+.sim-summary-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 14px 10px;
+}
+
+.sim-summary-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-th);
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.sim-summary-pill strong {
+  color: var(--text-dark);
+}
+
+.sim-summary-swap {
+  color: var(--color-info-text);
+  border-color: var(--color-info-border);
+  background: var(--color-info-bg);
+}
+
+.sim-groups-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 10px;
+}
+
+.sim-group-box {
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-card);
+  overflow: hidden;
+}
+
+.sim-group-box.is-user-group {
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.sim-group-box.is-search-match {
+  border-color: var(--color-primary-600);
+}
+
+.sim-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--bg-th);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.sim-group-title {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-dark);
+}
+
+.sim-group-head-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sim-group-size {
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.sim-conflict-badge {
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--color-warning-bg);
+  color: var(--color-warning-text);
+  border: 1px solid var(--color-warning-border);
+}
+
+.sim-group-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sim-player-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.sim-player-row:last-child {
+  border-bottom: none;
+}
+
+.sim-player-row.is-my-athlete {
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.sim-player-row.is-my-club {
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.sim-player-row.is-row-match {
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.sim-player-seed {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 34px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.sim-tie-icon {
+  font-size: 0.68rem;
+  color: var(--color-accent-amber);
+}
+
+.sim-player-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.sim-player-name-btn {
+  padding: 0;
+  text-align: left;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-dark);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sim-player-club {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sim-player-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.sim-player-points {
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dark);
+}
+
+.sim-swap-badge {
+  font-size: 0.64rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--color-info-bg);
+  color: var(--color-info-text);
+  border: 1px solid var(--color-info-border);
+}
