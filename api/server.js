@@ -10199,7 +10199,15 @@ var TorneoRegistrationsService = class {
     }
     const garaConcurrency = Math.max(1, Math.min(3, options?.garaConcurrency ?? 2));
     const allTornei = await scanAllTornei(6);
-    const upcoming = allTornei.filter((t) => t.status === "in_programma");
+    const upcomingByComIdt = /* @__PURE__ */ new Map();
+    for (const t of allTornei) {
+      if (t.status !== "in_programma") continue;
+      const comIdtKey = `${t.com}-${t.idt}`;
+      if (!upcomingByComIdt.has(comIdtKey)) {
+        upcomingByComIdt.set(comIdtKey, t);
+      }
+    }
+    const upcoming = Array.from(upcomingByComIdt.values());
     const activeKeys = new Set(upcoming.map((t) => t.key));
     let processedTornei = 0;
     let totalRegistrations = 0;
@@ -10351,7 +10359,8 @@ var TorneoRegistrationsService = class {
     const filtered = socNorm ? rows.filter((r) => societiesMatch(r.societa_norm || "", socNorm)) : rows;
     const grouped = /* @__PURE__ */ new Map();
     for (const row of filtered) {
-      let entry = grouped.get(row.torneo_key);
+      const groupKey = `${row.com}-${row.idt}`;
+      let entry = grouped.get(groupKey);
       if (!entry) {
         entry = {
           torneoKey: row.torneo_key,
@@ -10365,7 +10374,7 @@ var TorneoRegistrationsService = class {
           categoriaLabel: row.categoria_label,
           gare: []
         };
-        grouped.set(row.torneo_key, entry);
+        grouped.set(groupKey, entry);
       }
       if (!entry.gare.some((g) => g.garaId === row.gara_id)) {
         entry.gare.push({

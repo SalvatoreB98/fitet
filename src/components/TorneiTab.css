@@ -342,6 +342,10 @@
   padding: 10px 14px;
   border-bottom: 1px solid var(--border-color);
   background: var(--bg-th, #f8fafc);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  width: 100%;
 }
 
 .tornei-back-btn {
@@ -385,6 +389,31 @@
   gap: 14px;
   padding: 16px 18px 14px;
   border-bottom: 1px solid var(--border-color);
+}
+
+.pill-switcher-container {
+  display: inline-flex;
+  background: var(--bg-th);
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+}
+
+.pill-switcher-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pill-switcher-btn.active {
+  background: var(--color-primary-600);
+  color: #ffffff;
 }
 
 .modal-torneo-detail-card.is-fullscreen .tornei-detail-head {
@@ -1152,9 +1181,6 @@
   }
 
   .tornei-stepbar {
-    position: fixed;
-    left: 0;
-    right: 0;
     padding: 9px 14px;
   }
 
@@ -1162,7 +1188,6 @@
     flex-direction: column;
     gap: 6px;
     padding: 14px 14px 12px;
-    margin-top: 37px;
   }
 
   .tornei-detail-title {
@@ -1696,6 +1721,7 @@
   box-shadow: none;
   border-radius: 0;
   background: transparent;
+  overflow: visible;
 }
 
 .tornei-stepbar-right {

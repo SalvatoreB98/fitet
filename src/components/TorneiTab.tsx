@@ -204,6 +204,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   const [myTorneiLoading, setMyTorneiLoading] = useState<boolean>(false);
   const [myTorneiError, setMyTorneiError] = useState<string | null>(null);
   const [myMapSelection, setMyMapSelection] = useState<TorneiMapSelection>(EMPTY_MAP_SELECTION);
+  const [myTorneiStatusFilter, setMyTorneiStatusFilter] = useState<'all' | 'disputato' | 'in_programma'>('all');
   const [expandedMyTorneoKeys, setExpandedMyTorneoKeys] = useState<Set<string>>(new Set());
   const [expandedGironeKeys, setExpandedGironeKeys] = useState<Set<string>>(new Set());
 
@@ -840,9 +841,9 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
         }
         return Boolean(
           reg.data &&
-            p.data === reg.data &&
-            reg.luogo &&
-            p.torneoName.toLowerCase().includes(reg.luogo.toLowerCase())
+          p.data === reg.data &&
+          reg.luogo &&
+          p.torneoName.toLowerCase().includes(reg.luogo.toLowerCase())
         );
       });
       if (alreadyPlayed) continue;
@@ -948,9 +949,10 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   }, [myTornei]);
 
   const visibleMyTornei = useMemo(() => {
-    if (!myMapSelection.region && !myMapSelection.placeKey) return myTornei;
-
     return myTornei.filter((item) => {
+      if (myTorneiStatusFilter !== 'all' && item.status !== myTorneiStatusFilter) {
+        return false;
+      }
       if (myMapSelection.region && !regionMatches(item.regione, myMapSelection.region)) {
         return false;
       }
@@ -964,7 +966,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
             data: item.data,
             luogo: item.luogo,
             regione: item.regione,
-            status: 'disputato',
+            status: item.status,
             href: '',
           },
           item.regione
@@ -973,7 +975,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       }
       return true;
     });
-  }, [myTornei, myMapSelection]);
+  }, [myTornei, myTorneiStatusFilter, myMapSelection]);
 
   const { totalPartite, totalVittorie, totalSconfitte } = useMemo(() => {
     let part = 0;
@@ -2805,7 +2807,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
               {(() => {
                 const playedCount = myTornei.filter((t) => t.status === 'disputato').length;
                 const upcomingCount = myTornei.filter((t) => t.status === 'in_programma').length;
-                const playedText = `${playedCount} ${playedCount === 1 ? 'torneo disputato' : 'tornei disputati'}`;
+                const playedText = `${playedCount} ${playedCount === 1 ? 'torneo disputato in questa stagione' : 'tornei disputati'}`;
                 return upcomingCount > 0
                   ? `${playedText} · ${upcomingCount} in programma`
                   : playedText;
@@ -2825,6 +2827,30 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                 {totalSconfitte}S
               </span>
             </div>
+          </div>
+
+          <div className="pill-switcher-container mb-2">
+            <button
+              type="button"
+              onClick={() => setMyTorneiStatusFilter('all')}
+              className={`pill-switcher-btn ${myTorneiStatusFilter === 'all' ? 'active' : ''}`}
+            >
+              Tutti ({myTornei.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setMyTorneiStatusFilter('disputato')}
+              className={`pill-switcher-btn ${myTorneiStatusFilter === 'disputato' ? 'active' : ''}`}
+            >
+              Disputati ({myTornei.filter((t) => t.status === 'disputato').length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setMyTorneiStatusFilter('in_programma')}
+              className={`pill-switcher-btn ${myTorneiStatusFilter === 'in_programma' ? 'active' : ''}`}
+            >
+              Non ancora disputati ({myTornei.filter((t) => t.status === 'in_programma').length})
+            </button>
           </div>
 
           {myMapSelection.region && (

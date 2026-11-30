@@ -2198,20 +2198,70 @@
   animation: starParticleBurst 0.58s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
-.star-particle.p-1 { --tx: 0px; --ty: -24px; }
-.star-particle.p-2 { --tx: 17px; --ty: -17px; font-size: 7px; animation-delay: 0.02s; }
-.star-particle.p-3 { --tx: 24px; --ty: 0px; }
-.star-particle.p-4 { --tx: 17px; --ty: 17px; font-size: 7px; animation-delay: 0.03s; }
-.star-particle.p-5 { --tx: 0px; --ty: 24px; }
-.star-particle.p-6 { --tx: -17px; --ty: 17px; font-size: 7px; animation-delay: 0.02s; }
-.star-particle.p-7 { --tx: -24px; --ty: 0px; }
-.star-particle.p-8 { --tx: -17px; --ty: -17px; font-size: 7px; animation-delay: 0.03s; }
+.star-particle.p-1 {
+  --tx: 0px;
+  --ty: -24px;
+}
+
+.star-particle.p-2 {
+  --tx: 17px;
+  --ty: -17px;
+  font-size: 7px;
+  animation-delay: 0.02s;
+}
+
+.star-particle.p-3 {
+  --tx: 24px;
+  --ty: 0px;
+}
+
+.star-particle.p-4 {
+  --tx: 17px;
+  --ty: 17px;
+  font-size: 7px;
+  animation-delay: 0.03s;
+}
+
+.star-particle.p-5 {
+  --tx: 0px;
+  --ty: 24px;
+}
+
+.star-particle.p-6 {
+  --tx: -17px;
+  --ty: 17px;
+  font-size: 7px;
+  animation-delay: 0.02s;
+}
+
+.star-particle.p-7 {
+  --tx: -24px;
+  --ty: 0px;
+}
+
+.star-particle.p-8 {
+  --tx: -17px;
+  --ty: -17px;
+  font-size: 7px;
+  animation-delay: 0.03s;
+}
 
 @keyframes starPop {
-  0% { transform: scale(1); }
-  45% { transform: scale(1.42) rotate(12deg); }
-  75% { transform: scale(0.92) rotate(-4deg); }
-  100% { transform: scale(1) rotate(0deg); }
+  0% {
+    transform: scale(1);
+  }
+
+  45% {
+    transform: scale(1.42) rotate(12deg);
+  }
+
+  75% {
+    transform: scale(0.92) rotate(-4deg);
+  }
+
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
 }
 
 @keyframes starParticleBurst {
@@ -2219,9 +2269,11 @@
     opacity: 1;
     transform: translate(0, 0) scale(0.4) rotate(0deg);
   }
+
   65% {
     opacity: 1;
   }
+
   100% {
     opacity: 0;
     transform: translate(var(--tx), var(--ty)) scale(1.1) rotate(45deg);
