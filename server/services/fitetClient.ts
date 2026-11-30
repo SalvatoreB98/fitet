@@ -308,7 +308,16 @@ export class FitetClient {
   /**
    * Fetches raw ISO-8859-1 HTML content from a FITeT endpoint and decodes it safely
    */
-  static async fetchHtml(url: string, isAjax = false, customReferer?: string): Promise<string> {
+  static async fetchHtml(
+    url: string,
+    isAjax = false,
+    customReferer?: string,
+    bypassCache = false
+  ): Promise<string> {
+    if (bypassCache) {
+      return this.requestHtml(url, isAjax, customReferer);
+    }
+
     const cacheKey = buildUpstreamCacheKey(
       'html',
       url,

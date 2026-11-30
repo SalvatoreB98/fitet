@@ -386,7 +386,10 @@ var FitetClient = class {
   /**
    * Fetches raw ISO-8859-1 HTML content from a FITeT endpoint and decodes it safely
    */
-  static async fetchHtml(url, isAjax = false, customReferer) {
+  static async fetchHtml(url, isAjax = false, customReferer, bypassCache = false) {
+    if (bypassCache) {
+      return this.requestHtml(url, isAjax, customReferer);
+    }
     const cacheKey = buildUpstreamCacheKey(
       "html",
       url,
@@ -12224,7 +12227,10 @@ app.get("/api/tornei/gara", async (req, res) => {
     const mapping = athleteResolver.getMapping();
     if (mode === "iscrizioni") {
       const iscrHtml = await FitetClient.fetchHtml(
-        `${baseUrl}/iscrizioni_gara.php?GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`
+        `${baseUrl}/iscrizioni_gara.php?GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`,
+        false,
+        void 0,
+        forceRefresh
       ).catch(() => "");
       const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
       await enrichIscrittiWithCurrentRankingPoints(parsedIscr.iscritti, 2800);

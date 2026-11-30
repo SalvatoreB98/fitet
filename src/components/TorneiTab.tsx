@@ -183,6 +183,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   const [iscrittiSortDir, setIscrittiSortDir] = useState<'desc' | 'asc'>('desc');
   const [simGroupSize, setSimGroupSize] = useState<4 | 3>(4);
   const [simShuffleSeed, setSimShuffleSeed] = useState<number | null>(null);
+  const [simForceVersion, setSimForceVersion] = useState<number>(0);
   const [loadingCurrentPoints, setLoadingCurrentPoints] = useState<boolean>(false);
   const [bracketViewMode, setBracketViewMode] = useState<'bracket' | 'cards'>('bracket');
   const [bracketLoading, setBracketLoading] = useState<boolean>(false);
@@ -1254,19 +1255,23 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
 
   const reloadGara = async (
     gara: TorneoGaraLink,
-    params: { cod1?: number; cod2?: number; tab?: number; turno?: number }
+    params: { cod1?: number; cod2?: number; tab?: number; turno?: number },
+    refresh = false
   ) => {
     setLoadingGara(true);
     try {
-      const res = await fetchTorneoGara({
-        idt: gara.idt,
-        com: gara.com,
-        gara: gara.garaId,
-        anno: gara.anno,
-        isDoppio: gara.isDoppio,
-        mode: gara.mode,
-        ...params,
-      });
+      const res = await fetchTorneoGara(
+        {
+          idt: gara.idt,
+          com: gara.com,
+          gara: gara.garaId,
+          anno: gara.anno,
+          isDoppio: gara.isDoppio,
+          mode: gara.mode,
+          ...params,
+        },
+        refresh
+      );
       setGaraData(res);
     } catch {
       // Keep the current data visible if a single turno/girone fails
@@ -1703,7 +1708,14 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       shuffleTies: simShuffleSeed !== null,
       seed: simShuffleSeed ?? undefined,
     });
-  }, [garaPhaseTab, garaData?.iscritti, simGroupSize, simShuffleSeed]);
+  }, [garaPhaseTab, garaData?.iscritti, simGroupSize, simShuffleSeed, simForceVersion]);
+
+  const handleForceRegenerateSimulation = async () => {
+    setSimForceVersion((v) => v + 1);
+    if (selectedGara) {
+      await reloadGara(selectedGara, {}, true);
+    }
+  };
 
   const activeTurnoValue =
     garaData?.activeTurno
@@ -2333,6 +2345,19 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                   {filteredIscritti.length} / {activeIscritti.length}
                 </span>
 
+                {selectedGara && (
+                  <button
+                    type="button"
+                    className="tornei-sort-pill"
+                    onClick={() => reloadGara(selectedGara, {}, true)}
+                    disabled={loadingGara}
+                    title="Forza aggiornamento elenco iscritti dal portale FITeT"
+                  >
+                    <i className={`bi bi-arrow-clockwise ${loadingGara ? 'spin' : ''}`} aria-hidden="true"></i>
+                    <span>{loadingGara ? 'Aggiorno...' : 'Aggiorna'}</span>
+                  </button>
+                )}
+
                 {activeIscritti.length > 0 && (
                   <button
                     type="button"
@@ -2620,6 +2645,17 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                   >
                     <i className="bi bi-shuffle" aria-hidden="true"></i>
                     <span>Rimescola pari punti</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    className="tornei-sort-pill"
+                    onClick={handleForceRegenerateSimulation}
+                    disabled={loadingGara}
+                    title="Ricarica gli iscritti aggiornati e ricalcola i gironi"
+                  >
+                    <i className={`bi bi-arrow-clockwise ${loadingGara ? 'spin' : ''}`} aria-hidden="true"></i>
+                    <span>{loadingGara ? 'Rigenerazione...' : 'Rigenera'}</span>
                   </button>
 
                   {simShuffleSeed !== null && (

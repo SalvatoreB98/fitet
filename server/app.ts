@@ -1219,7 +1219,10 @@ app.get('/api/tornei/gara', async (req, res) => {
         // Modalità Iscrizioni
         if (mode === 'iscrizioni') {
             const iscrHtml = await FitetClient.fetchHtml(
-                `${baseUrl}/iscrizioni_gara.php?GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`
+                `${baseUrl}/iscrizioni_gara.php?GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`,
+                false,
+                undefined,
+                forceRefresh
             ).catch(() => '');
             const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
             await enrichIscrittiWithCurrentRankingPoints(parsedIscr.iscritti, 2800);
