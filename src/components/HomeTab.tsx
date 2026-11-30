@@ -1192,7 +1192,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                     onClick={() => handleOpenChampionship(champ.id, champ.anno || 41, 'classifica')}
                   >
                     <h4 className="home-card-title" title={champ.nome}>
-                      {cleanTitle}
+                      {champ.nome}
                     </h4>
                     {cleanTitle !== champ.nome && (
                       <p className="home-card-sub">{champ.nome}</p>
