@@ -1096,6 +1096,26 @@
   white-space: nowrap;
 }
 
+.h2h-elo-tournament-select {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 6px;
+  background: var(--bg-card, #ffffff);
+  color: var(--text-main, #1e293b);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 6px;
+  cursor: pointer;
+  text-overflow: ellipsis;
+}
+
+.h2h-elo-tournament-select:focus-visible {
+  outline: 2px solid var(--color-primary-600, #2563eb);
+  outline-offset: 1px;
+}
+
 .h2h-elo-tournament-gain {
   display: flex;
   flex: 0 0 auto;

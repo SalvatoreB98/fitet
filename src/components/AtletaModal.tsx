@@ -17,6 +17,7 @@ import { aggregateAthleteMatchStats } from '../utils/aggregateAthleteStats';
 import { AthleteStoryModal } from './AthleteStoryModal';
 import { AthleteNotFoundState } from './AthleteNotFoundState';
 import { useModalTransition } from '../utils/useModalTransition';
+import { getMyPlayerId, getMyPlayerName } from '../utils/myProfile';
 import {
   isPhotoLoaded,
   isPhotoError,
@@ -593,9 +594,9 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     const existing = currentAtletaRef.current;
     const isSameAthlete = Boolean(
       existing &&
-        (existing.id === atletaId ||
-          (existing.anagrafica?.nome && athleteName && existing.anagrafica.nome.toLowerCase() === athleteName.toLowerCase()) ||
-          (existing.id && atletaId && existing.id.toLowerCase() === atletaId.toLowerCase()))
+      (existing.id === atletaId ||
+        (existing.anagrafica?.nome && athleteName && existing.anagrafica.nome.toLowerCase() === athleteName.toLowerCase()) ||
+        (existing.id && atletaId && existing.id.toLowerCase() === atletaId.toLowerCase()))
     );
 
     if (isSameAthlete && existing) {
@@ -1170,6 +1171,30 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
         <div className="modal-body-simple">
           {/* Top Action Bar (Mobile: Left/Right | Desktop: Grouped Top-Right with Divider) */}
           <div className="athlete-spotlight-top-bar">
+            {(() => {
+              const myId = getMyPlayerId();
+              const myName = getMyPlayerName();
+              if (!myId || myId === currentAtletaId) return null;
+              return (
+                <button
+                  type="button"
+                  className="athlete-spotlight-compare-btn me-auto"
+                  onClick={() => setH2hOpponent({ id: myId, name: myName || 'Io' })}
+                  title={`Testa a testa tra ${myName || 'il tuo profilo'} e ${currentAthleteName}`}
+                  disabled={loading && !atleta}
+                >
+                  <span>Testa a testa</span>
+                  <i className="bi bi-arrow-left-right" aria-hidden="true"></i>
+                  <AthleteAvatar
+                    atletaId={myId}
+                    nome={myName || 'Io'}
+                    size={20}
+                    className="athlete-spotlight-compare-avatar"
+                  />
+                </button>
+              );
+            })()}
+
             {atleta && !notFound && !error && (
               <>
                 <div className="athlete-spotlight-top-actions">
@@ -1609,477 +1634,660 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                   id="athlete-partite-details-section"
                   className={hasExpandedInPlace ? 'athlete-expand-details-reveal' : undefined}
                 >
-                {/* Sezione Partite: Girone Attivo / Incontri Ufficiali Ranking FITeT */}
-                {(() => {
-                  const parseDateIT = (str: string): number => {
-                    if (!str) return 0;
-                    const parts = str.split('/');
-                    if (parts.length === 3) {
-                      return new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10)).getTime();
-                    }
-                    const gMatch = str.match(/^G(\d+)$/i);
-                    if (gMatch) {
-                      return Date.now() + parseInt(gMatch[1], 10) * 1000;
-                    }
-                    return 0;
-                  };
+                  {/* Sezione Partite: Girone Attivo / Incontri Ufficiali Ranking FITeT */}
+                  {(() => {
+                    const parseDateIT = (str: string): number => {
+                      if (!str) return 0;
+                      const parts = str.split('/');
+                      if (parts.length === 3) {
+                        return new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10)).getTime();
+                      }
+                      const gMatch = str.match(/^G(\d+)$/i);
+                      if (gMatch) {
+                        return Date.now() + parseInt(gMatch[1], 10) * 1000;
+                      }
+                      return 0;
+                    };
 
-                  const aggregatedMatches = aggregateAthleteMatchStats(
-                    atleta,
-                    campionatoPartite,
-                    campionatoNome || atleta.campionatoAttuale?.nome
-                  );
-                  const rankingCampionato = aggregatedMatches.mergedCampionatoMatches;
-                  const rankingTornei = atleta.partiteRanking?.tornei || [];
-                  const totalRankingCampionato = rankingCampionato.length;
-                  const totalRankingTornei = rankingTornei.length;
-                  const totalRankingMatches = totalRankingCampionato + totalRankingTornei;
-                  const hasGironeMatches = Boolean(campionatoPartite && campionatoPartite.length > 0);
+                    const aggregatedMatches = aggregateAthleteMatchStats(
+                      atleta,
+                      campionatoPartite,
+                      campionatoNome || atleta.campionatoAttuale?.nome
+                    );
+                    const rankingCampionato = aggregatedMatches.mergedCampionatoMatches;
+                    const rankingTornei = atleta.partiteRanking?.tornei || [];
+                    const totalRankingCampionato = rankingCampionato.length;
+                    const totalRankingTornei = rankingTornei.length;
+                    const totalRankingMatches = totalRankingCampionato + totalRankingTornei;
+                    const hasGironeMatches = Boolean(campionatoPartite && campionatoPartite.length > 0);
 
-                  // Build unified ranking matches array (deduplicated campionato + tornei)
-                  const unifiedRankingMatches: Array<{
-                    tipo: 'campionato' | 'torneo';
-                    data: string;
-                    titolo: string;
-                    sottotitolo?: string;
-                    avversario: string;
-                    avversarioId?: string;
-                    risultatoSet?: string;
-                    sets?: string[];
-                    giornata?: number;
-                    fase?: string;
-                    risultato: string;
-                    isVittoria: boolean;
-                    punti?: number;
-                    stato?: string;
-                  }> = [];
+                    // Build unified ranking matches array (deduplicated campionato + tornei)
+                    const unifiedRankingMatches: Array<{
+                      tipo: 'campionato' | 'torneo';
+                      data: string;
+                      titolo: string;
+                      sottotitolo?: string;
+                      avversario: string;
+                      avversarioId?: string;
+                      risultatoSet?: string;
+                      sets?: string[];
+                      giornata?: number;
+                      fase?: string;
+                      risultato: string;
+                      isVittoria: boolean;
+                      punti?: number;
+                      stato?: string;
+                    }> = [];
 
-                  if (rankingFilter === 'tutti' || rankingFilter === 'campionato') {
-                    rankingCampionato.forEach((m) => {
-                      unifiedRankingMatches.push({
-                        tipo: 'campionato',
-                        data: m.data,
-                        titolo: m.campionato,
-                        avversario: m.avversario,
-                        avversarioId: m.avversarioId,
-                        risultatoSet: m.risultatoSet,
-                        sets: m.sets,
-                        giornata: m.giornata,
-                        risultato: m.risultato,
-                        isVittoria: m.isVittoria,
-                        punti: m.punti,
-                        stato: m.stato,
+                    if (rankingFilter === 'tutti' || rankingFilter === 'campionato') {
+                      rankingCampionato.forEach((m) => {
+                        unifiedRankingMatches.push({
+                          tipo: 'campionato',
+                          data: m.data,
+                          titolo: m.campionato,
+                          avversario: m.avversario,
+                          avversarioId: m.avversarioId,
+                          risultatoSet: m.risultatoSet,
+                          sets: m.sets,
+                          giornata: m.giornata,
+                          risultato: m.risultato,
+                          isVittoria: m.isVittoria,
+                          punti: m.punti,
+                          stato: m.stato,
+                        });
                       });
-                    });
-                  }
+                    }
 
-                  if (rankingFilter === 'tutti' || rankingFilter === 'tornei') {
-                    rankingTornei.forEach((m) => {
-                      unifiedRankingMatches.push({
-                        tipo: 'torneo',
-                        data: m.data,
-                        titolo: m.torneo,
-                        sottotitolo: m.gara,
-                        avversario: m.avversario,
-                        avversarioId: m.avversarioId,
-                        risultatoSet: m.risultatoSet,
-                        fase: m.fase,
-                        risultato: m.risultato,
-                        isVittoria: m.isVittoria,
-                        punti: m.punti,
-                        stato: m.stato,
+                    if (rankingFilter === 'tutti' || rankingFilter === 'tornei') {
+                      rankingTornei.forEach((m) => {
+                        unifiedRankingMatches.push({
+                          tipo: 'torneo',
+                          data: m.data,
+                          titolo: m.torneo,
+                          sottotitolo: m.gara,
+                          avversario: m.avversario,
+                          avversarioId: m.avversarioId,
+                          risultatoSet: m.risultatoSet,
+                          fase: m.fase,
+                          risultato: m.risultato,
+                          isVittoria: m.isVittoria,
+                          punti: m.punti,
+                          stato: m.stato,
+                        });
                       });
-                    });
-                  }
+                    }
 
-                  unifiedRankingMatches.sort((a, b) => parseDateIT(b.data) - parseDateIT(a.data));
+                    unifiedRankingMatches.sort((a, b) => parseDateIT(b.data) - parseDateIT(a.data));
 
-                  const activeTabResolved: 'girone' | 'ranking' =
-                    hasGironeMatches
-                      ? (matchTab === 'ranking' && totalRankingMatches > 0 ? 'ranking' : 'girone')
-                      : camId && loadingPartite
-                        ? matchTab
-                        : totalRankingMatches > 0
-                          ? 'ranking'
-                          : camId
-                            ? 'girone'
-                            : 'ranking';
+                    const activeTabResolved: 'girone' | 'ranking' =
+                      hasGironeMatches
+                        ? (matchTab === 'ranking' && totalRankingMatches > 0 ? 'ranking' : 'girone')
+                        : camId && loadingPartite
+                          ? matchTab
+                          : totalRankingMatches > 0
+                            ? 'ranking'
+                            : camId
+                              ? 'girone'
+                              : 'ranking';
 
-                  // Nessuna partita disponibile (né girone né ranking): mostra blocco informativo con tasto di ricarica
-                  if (!hasGironeMatches && totalRankingMatches === 0 && !loadingPartite) {
+                    // Nessuna partita disponibile (né girone né ranking): mostra blocco informativo con tasto di ricarica
+                    if (!hasGironeMatches && totalRankingMatches === 0 && !loadingPartite) {
+                      return (
+                        <div className="modal-campionato-partite-section" style={{ marginTop: '20px', marginBottom: '20px' }}>
+                          <div className="modal-empty-notice" style={{ padding: '20px', textAlign: 'center' }}>
+                            <i className="bi bi-calendar-x me-2" style={{ fontSize: '18px' }}></i>
+                            Nessuna partita di questa stagione registrata per questo atleta.
+                            <div style={{ marginTop: '10px' }}>
+                              <button
+                                type="button"
+                                className="btn-action"
+                                onClick={handleRefresh}
+                                disabled={refreshing}
+                                style={{ padding: '6px 14px', fontSize: '12px', borderRadius: '6px' }}
+                              >
+                                <i className={`bi bi-arrow-clockwise me-1 ${refreshing ? 'spin-icon' : ''}`}></i>
+                                Aggiorna partite dalla FITeT
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    }
+
                     return (
                       <div className="modal-campionato-partite-section" style={{ marginTop: '20px', marginBottom: '20px' }}>
-                        <div className="modal-empty-notice" style={{ padding: '20px', textAlign: 'center' }}>
-                          <i className="bi bi-calendar-x me-2" style={{ fontSize: '18px' }}></i>
-                          Nessuna partita di questa stagione registrata per questo atleta.
-                          <div style={{ marginTop: '10px' }}>
-                            <button
-                              type="button"
-                              className="btn-action"
-                              onClick={handleRefresh}
-                              disabled={refreshing}
-                              style={{ padding: '6px 14px', fontSize: '12px', borderRadius: '6px' }}
-                            >
-                              <i className={`bi bi-arrow-clockwise me-1 ${refreshing ? 'spin-icon' : ''}`}></i>
-                              Aggiorna partite dalla FITeT
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  }
-
-                  return (
-                    <div className="modal-campionato-partite-section" style={{ marginTop: '20px', marginBottom: '20px' }}>
-                      {/* Header Row: Title & Switcher */}
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', flexWrap: 'wrap', gap: '10px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-dark)' }}>
-                            {activeTabResolved === 'girone'
-                              ? (campionatoNome || atleta.campionatoAttuale?.nome
-                                ? `Partite Campionato`
-                                : (squadraCampionato ? `Partite Campionato (${squadraCampionato})` : 'Partite Campionato'))
-                              : 'Partite Ufficiali FITeT (Campionato & Tornei)'}
-                          </span>
-                        </div>
-
-                        {/* Switcher visibile se ci sono sia partite del girone/campionato sia partite ranking */}
-                        {hasGironeMatches && totalRankingMatches > 0 && (
-                          <div className="pill-switcher-container">
-                            <button
-                              type="button"
-                              onClick={() => setMatchTab('girone')}
-                              className={`pill-switcher-btn ${activeTabResolved === 'girone' ? 'active' : ''}`}
-                            >
-                              <i className="bi bi-calendar-event me-1"></i>
-                              Campionato
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setMatchTab('ranking')}
-                              className={`pill-switcher-btn ${activeTabResolved === 'ranking' ? 'active' : ''}`}
-                            >
-                              <i className="bi bi-trophy-fill me-1"></i>
-                              Tutte {totalRankingMatches > 0 ? `(${totalRankingMatches})` : ''}
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* Ranking Sub-Filter Buttons (Tutti / Campionato / Tornei) */}
-                      {activeTabResolved === 'ranking' && (totalRankingCampionato > 0 || totalRankingTornei > 0) && (
-                        <div style={{ display: 'flex', gap: '6px', marginBottom: '10px', flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            onClick={() => setRankingFilter('tutti')}
-                            className={`badge-pill-filter ${rankingFilter === 'tutti' ? 'active' : ''}`}
-                          >
-                            Tutti ({totalRankingMatches})
-                          </button>
-                          {totalRankingCampionato > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setRankingFilter('campionato')}
-                              className={`badge-pill-filter ${rankingFilter === 'campionato' ? 'active' : ''}`}
-                            >
-                              <i className="bi bi-trophy me-1 text-primary"></i>
-                              Campionato ({totalRankingCampionato})
-                            </button>
-                          )}
-                          {totalRankingTornei > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setRankingFilter('tornei')}
-                              className={`badge-pill-filter ${rankingFilter === 'tornei' ? 'active' : ''}`}
-                            >
-                              <i className="bi bi-award me-1 text-warning"></i>
-                              Tornei ({totalRankingTornei})
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Active Tab View 1: Girone Corrente Header/Notice */}
-                      {activeTabResolved === 'girone' && (
-                        <>
-                          <div className="atleta-tab-notice-line">
-                            <i className="bi bi-info-circle text-primary" style={{ fontSize: '12px', flexShrink: 0 }}></i>
-                            <span>
-                              Le partite disputate nel campionato in corso potrebbero non essere ancora convalidate nei punti ranking ufficiali.
+                        {/* Header Row: Title & Switcher */}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', flexWrap: 'wrap', gap: '10px' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-dark)' }}>
+                              {activeTabResolved === 'girone'
+                                ? (campionatoNome || atleta.campionatoAttuale?.nome
+                                  ? `Partite Campionato`
+                                  : (squadraCampionato ? `Partite Campionato (${squadraCampionato})` : 'Partite Campionato'))
+                                : 'Partite Ufficiali FITeT (Campionato & Tornei)'}
                             </span>
                           </div>
 
-                          {loadingPartite && (
-                            <div style={{ textAlign: 'center', padding: '16px', color: 'var(--text-muted)', fontSize: '12px' }}>
-                              <span className="spinner-border spinner-border-sm me-2" role="status"></span>
-                              Caricamento partite del girone...
+                          {/* Switcher visibile se ci sono sia partite del girone/campionato sia partite ranking */}
+                          {hasGironeMatches && totalRankingMatches > 0 && (
+                            <div className="pill-switcher-container">
+                              <button
+                                type="button"
+                                onClick={() => setMatchTab('girone')}
+                                className={`pill-switcher-btn ${activeTabResolved === 'girone' ? 'active' : ''}`}
+                              >
+                                <i className="bi bi-calendar-event me-1"></i>
+                                Campionato
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setMatchTab('ranking')}
+                                className={`pill-switcher-btn ${activeTabResolved === 'ranking' ? 'active' : ''}`}
+                              >
+                                <i className="bi bi-trophy-fill me-1"></i>
+                                Tutte {totalRankingMatches > 0 ? `(${totalRankingMatches})` : ''}
+                              </button>
                             </div>
                           )}
-
-                          {!loadingPartite && (!campionatoPartite || campionatoPartite.length === 0) && (
-                            <div className="modal-empty-notice">
-                              <i className="bi bi-shield-slash me-1"></i>
-                              Nessuna partita disputata registrata in questo girone per questo atleta.
-                              {totalRankingMatches > 0 && (
-                                <div style={{ marginTop: '8px' }}>
-                                  <button
-                                    type="button"
-                                    className="btn-action"
-                                    onClick={() => setMatchTab('ranking')}
-                                    style={{ padding: '4px 12px', fontSize: '11.5px', borderRadius: '6px' }}
-                                  >
-                                    Visualizza tutti gli incontri ufficiali FITeT ({totalRankingMatches})
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </>
-                      )}
-
-                      {/* Active Tab View 2: Official FITeT Ranking Matches empty state */}
-                      {activeTabResolved === 'ranking' && unifiedRankingMatches.length === 0 && (
-                        <div className="modal-empty-notice">
-                          <i className="bi bi-clock-history me-1"></i>
-                          Incontri al momento non disponibili
                         </div>
-                      )}
 
-                      {/* Render matches slider / list whenever there are matches in the active tab */}
-                      {(() => {
-                        interface MatchCardItem {
-                          id: string;
-                          tipo: 'girone' | 'campionato' | 'torneo';
-                          data: string;
-                          titolo: string;
-                          sottotitolo?: string;
-                          avversario: string;
-                          avversarioId?: string;
-                          giornata?: number;
-                          fase?: string;
-                          isVittoria: boolean;
-                          risultatoSet?: string;
-                          sets?: string[];
-                          punti?: number;
-                          rawRisultato?: string;
-                        }
-
-                        let matchesToDisplay: MatchCardItem[] = [];
-
-                        if (activeTabResolved === 'girone' && campionatoPartite && campionatoPartite.length > 0) {
-                          matchesToDisplay = campionatoPartite.map((m, idx) => {
-                            const matchingRanking = aggregatedMatches.matchedRankingByGironeIndex[idx];
-
-                            return {
-                              id: `girone-${idx}`,
-                              tipo: 'girone',
-                              data: matchingRanking?.data || m.data || `G${m.giornata}`,
-                              titolo: atleta.campionatoAttuale?.nome || campionatoNome || 'Campionato Girone',
-                              sottotitolo: squadraCampionato || undefined,
-                              avversario: m.avversario,
-                              avversarioId: matchingRanking?.avversarioId,
-                              giornata: m.giornata,
-                              isVittoria: m.isVittoria,
-                              risultatoSet: m.risultatoSet,
-                              sets: m.sets,
-                              punti: matchingRanking?.punti,
-                            };
-                          });
-                        } else if (activeTabResolved === 'ranking' && unifiedRankingMatches.length > 0) {
-                          matchesToDisplay = unifiedRankingMatches.map((m, idx) => {
-                            const matchingGirone = campionatoPartite?.find(
-                              (gp) => gp.avversario.toUpperCase().trim() === m.avversario.toUpperCase().trim()
-                            );
-
-                            return {
-                              id: `ranking-${idx}`,
-                              tipo: m.tipo,
-                              data: m.data,
-                              titolo: m.titolo,
-                              sottotitolo: m.sottotitolo,
-                              avversario: m.avversario,
-                              avversarioId: m.avversarioId,
-                              giornata: m.giornata,
-                              fase: m.fase,
-                              isVittoria: m.isVittoria,
-                              risultatoSet: m.risultatoSet || matchingGirone?.risultatoSet,
-                              sets: m.sets || matchingGirone?.sets,
-                              punti: m.punti,
-                              rawRisultato: m.risultato,
-                            };
-                          });
-                        }
-
-                        if (matchesToDisplay.length === 0) return null;
-
-                        const activeWins = matchesToDisplay.filter((m) => m.isVittoria).length;
-                        const activeLosses = matchesToDisplay.length - activeWins;
-
-                        return (
-                          <div style={{ marginTop: '8px', minHeight: '180px' }}>
-                            {/* Slider Navigation Bar */}
-                            <div
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                marginBottom: '8px',
-                                flexWrap: 'wrap',
-                                gap: '8px',
-                              }}
+                        {/* Ranking Sub-Filter Buttons (Tutti / Campionato / Tornei) */}
+                        {activeTabResolved === 'ranking' && (totalRankingCampionato > 0 || totalRankingTornei > 0) && (
+                          <div style={{ display: 'flex', gap: '6px', marginBottom: '10px', flexWrap: 'wrap' }}>
+                            <button
+                              type="button"
+                              onClick={() => setRankingFilter('tutti')}
+                              className={`badge-pill-filter ${rankingFilter === 'tutti' ? 'active' : ''}`}
                             >
-                              <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                                <span style={{ fontWeight: 700, color: 'var(--text-dark)' }}>
-                                  {matchesToDisplay.length} {matchesToDisplay.length === 1 ? 'partita' : 'partite'}
-                                </span>
-                                <span>·</span>
-                                <span style={{ color: '#16a34a', fontWeight: 600 }}>{activeWins} Vinte</span>
-                                <span>·</span>
-                                <span style={{ color: '#dc2626', fontWeight: 600 }}>{activeLosses} Perse</span>
+                              Tutti ({totalRankingMatches})
+                            </button>
+                            {totalRankingCampionato > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setRankingFilter('campionato')}
+                                className={`badge-pill-filter ${rankingFilter === 'campionato' ? 'active' : ''}`}
+                              >
+                                <i className="bi bi-trophy me-1 text-primary"></i>
+                                Campionato ({totalRankingCampionato})
+                              </button>
+                            )}
+                            {totalRankingTornei > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setRankingFilter('tornei')}
+                                className={`badge-pill-filter ${rankingFilter === 'tornei' ? 'active' : ''}`}
+                              >
+                                <i className="bi bi-award me-1 text-warning"></i>
+                                Tornei ({totalRankingTornei})
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        {/* Active Tab View 1: Girone Corrente Header/Notice */}
+                        {activeTabResolved === 'girone' && (
+                          <>
+                            <div className="atleta-tab-notice-line">
+                              <i className="bi bi-info-circle text-primary" style={{ fontSize: '12px', flexShrink: 0 }}></i>
+                              <span>
+                                Le partite disputate nel campionato in corso potrebbero non essere ancora convalidate nei punti ranking ufficiali.
+                              </span>
+                            </div>
+
+                            {loadingPartite && (
+                              <div style={{ textAlign: 'center', padding: '16px', color: 'var(--text-muted)', fontSize: '12px' }}>
+                                <span className="spinner-border spinner-border-sm me-2" role="status"></span>
+                                Caricamento partite del girone...
                               </div>
+                            )}
 
-                              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                {/* Toggle Slider vs Elenco */}
-                                <div className="pill-switcher-container">
-                                  <button
-                                    type="button"
-                                    onClick={() => setViewMode('slider')}
-                                    title="Vista Slider"
-                                    className={`pill-switcher-btn ${viewMode === 'slider' ? 'active' : ''}`}
-                                  >
-                                    <i className="bi bi-collection-play me-1"></i>Slider
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => setViewMode('list')}
-                                    title="Vista Elenco"
-                                    className={`pill-switcher-btn ${viewMode === 'list' ? 'active' : ''}`}
-                                  >
-                                    <i className="bi bi-list-ul me-1"></i>Elenco
-                                  </button>
-                                </div>
-
-                                {/* Navigation Arrows for Slider */}
-                                {viewMode === 'slider' && matchesToDisplay.length > 1 && (
-                                  <div style={{ display: 'flex', gap: '4px' }}>
+                            {!loadingPartite && (!campionatoPartite || campionatoPartite.length === 0) && (
+                              <div className="modal-empty-notice">
+                                <i className="bi bi-shield-slash me-1"></i>
+                                Nessuna partita disputata registrata in questo girone per questo atleta.
+                                {totalRankingMatches > 0 && (
+                                  <div style={{ marginTop: '8px' }}>
                                     <button
                                       type="button"
-                                      onClick={() => scrollSlider('prev')}
-                                      disabled={!canScrollLeft}
-                                      title="Partita precedente"
-                                      className="slider-nav-btn"
+                                      className="btn-action"
+                                      onClick={() => setMatchTab('ranking')}
+                                      style={{ padding: '4px 12px', fontSize: '11.5px', borderRadius: '6px' }}
                                     >
-                                      <i className="bi bi-chevron-left" style={{ fontSize: '12px' }}></i>
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => scrollSlider('next')}
-                                      disabled={!canScrollRight}
-                                      title="Partita successiva"
-                                      className="slider-nav-btn"
-                                    >
-                                      <i className="bi bi-chevron-right" style={{ fontSize: '12px' }}></i>
+                                      Visualizza tutti gli incontri ufficiali FITeT ({totalRankingMatches})
                                     </button>
                                   </div>
                                 )}
                               </div>
-                            </div>
+                            )}
+                          </>
+                        )}
 
-                            {/* Match Cards Display: Slider track or List */}
-                            {viewMode === 'slider' ? (
+                        {/* Active Tab View 2: Official FITeT Ranking Matches empty state */}
+                        {activeTabResolved === 'ranking' && unifiedRankingMatches.length === 0 && (
+                          <div className="modal-empty-notice">
+                            <i className="bi bi-clock-history me-1"></i>
+                            Incontri al momento non disponibili
+                          </div>
+                        )}
+
+                        {/* Render matches slider / list whenever there are matches in the active tab */}
+                        {(() => {
+                          interface MatchCardItem {
+                            id: string;
+                            tipo: 'girone' | 'campionato' | 'torneo';
+                            data: string;
+                            titolo: string;
+                            sottotitolo?: string;
+                            avversario: string;
+                            avversarioId?: string;
+                            giornata?: number;
+                            fase?: string;
+                            isVittoria: boolean;
+                            risultatoSet?: string;
+                            sets?: string[];
+                            punti?: number;
+                            rawRisultato?: string;
+                          }
+
+                          let matchesToDisplay: MatchCardItem[] = [];
+
+                          if (activeTabResolved === 'girone' && campionatoPartite && campionatoPartite.length > 0) {
+                            matchesToDisplay = campionatoPartite.map((m, idx) => {
+                              const matchingRanking = aggregatedMatches.matchedRankingByGironeIndex[idx];
+
+                              return {
+                                id: `girone-${idx}`,
+                                tipo: 'girone',
+                                data: matchingRanking?.data || m.data || `G${m.giornata}`,
+                                titolo: atleta.campionatoAttuale?.nome || campionatoNome || 'Campionato Girone',
+                                sottotitolo: squadraCampionato || undefined,
+                                avversario: m.avversario,
+                                avversarioId: matchingRanking?.avversarioId,
+                                giornata: m.giornata,
+                                isVittoria: m.isVittoria,
+                                risultatoSet: m.risultatoSet,
+                                sets: m.sets,
+                                punti: matchingRanking?.punti,
+                              };
+                            });
+                          } else if (activeTabResolved === 'ranking' && unifiedRankingMatches.length > 0) {
+                            matchesToDisplay = unifiedRankingMatches.map((m, idx) => {
+                              const matchingGirone = campionatoPartite?.find(
+                                (gp) => gp.avversario.toUpperCase().trim() === m.avversario.toUpperCase().trim()
+                              );
+
+                              return {
+                                id: `ranking-${idx}`,
+                                tipo: m.tipo,
+                                data: m.data,
+                                titolo: m.titolo,
+                                sottotitolo: m.sottotitolo,
+                                avversario: m.avversario,
+                                avversarioId: m.avversarioId,
+                                giornata: m.giornata,
+                                fase: m.fase,
+                                isVittoria: m.isVittoria,
+                                risultatoSet: m.risultatoSet || matchingGirone?.risultatoSet,
+                                sets: m.sets || matchingGirone?.sets,
+                                punti: m.punti,
+                                rawRisultato: m.risultato,
+                              };
+                            });
+                          }
+
+                          if (matchesToDisplay.length === 0) return null;
+
+                          const activeWins = matchesToDisplay.filter((m) => m.isVittoria).length;
+                          const activeLosses = matchesToDisplay.length - activeWins;
+
+                          return (
+                            <div style={{ marginTop: '8px', minHeight: '180px' }}>
+                              {/* Slider Navigation Bar */}
                               <div
-                                ref={sliderRef}
-                                onScroll={handleSliderScroll}
-                                onMouseDown={handleSliderMouseDown}
-                                onClickCapture={handleSliderClickCapture}
-                                className={`atleta-match-slider-container${isDraggingSlider ? ' is-dragging' : ''}${isSettlingSlider ? ' is-settling' : ''}`}
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  marginBottom: '8px',
+                                  flexWrap: 'wrap',
+                                  gap: '8px',
+                                }}
                               >
-                                {[...matchesToDisplay].reverse().map((m, idx) => {
-                                  const matchDateNorm = normDate(m.data);
-                                  const oppNameKey = (m.avversario || '').toUpperCase().trim();
-                                  const oppIdKey = m.avversarioId || h2hOpponentIds[oppNameKey] || '';
-                                  const h2hMatch =
-                                    (oppIdKey && matchDateNorm ? h2hScores[`${oppIdKey}_${matchDateNorm}`] : null) ||
-                                    (oppNameKey && matchDateNorm ? h2hScores[`${oppNameKey}_${matchDateNorm}`] : null) ||
-                                    (oppIdKey ? h2hScores[oppIdKey] : null) ||
-                                    (oppNameKey ? h2hScores[oppNameKey] : null);
+                                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                  <span style={{ fontWeight: 700, color: 'var(--text-dark)' }}>
+                                    {matchesToDisplay.length} {matchesToDisplay.length === 1 ? 'partita' : 'partite'}
+                                  </span>
+                                  <span>·</span>
+                                  <span style={{ color: '#16a34a', fontWeight: 600 }}>{activeWins} Vinte</span>
+                                  <span>·</span>
+                                  <span style={{ color: '#dc2626', fontWeight: 600 }}>{activeLosses} Perse</span>
+                                </div>
 
-                                  const exactScore = m.risultatoSet || h2hMatch?.punteggio;
-                                  const isFetchingScore = !exactScore && Boolean((oppIdKey && loadingH2h[oppIdKey]) || (oppNameKey && loadingH2h[oppNameKey]));
-                                  const displayDate =
-                                    m.data && isRealDate(m.data)
-                                      ? m.data
-                                      : h2hMatch?.data || m.data;
-                                  const hasRealDate = isRealDate(displayDate);
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                  {/* Toggle Slider vs Elenco */}
+                                  <div className="pill-switcher-container">
+                                    <button
+                                      type="button"
+                                      onClick={() => setViewMode('slider')}
+                                      title="Vista Slider"
+                                      className={`pill-switcher-btn ${viewMode === 'slider' ? 'active' : ''}`}
+                                    >
+                                      <i className="bi bi-collection-play me-1"></i>Slider
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setViewMode('list')}
+                                      title="Vista Elenco"
+                                      className={`pill-switcher-btn ${viewMode === 'list' ? 'active' : ''}`}
+                                    >
+                                      <i className="bi bi-list-ul me-1"></i>Elenco
+                                    </button>
+                                  </div>
 
-                                  return (
-                                    <div
-                                      key={m.id || idx}
-                                      role="button"
-                                      tabIndex={0}
-                                      onClick={() =>
-                                        setSelectedMatchDetail({
-                                          ...m,
-                                          avversarioId: oppIdKey || m.avversarioId,
-                                          data: displayDate,
-                                          risultatoSet: exactScore || m.risultatoSet,
-                                        })
-                                      }
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter' || e.key === ' ') {
-                                          e.preventDefault();
+                                  {/* Navigation Arrows for Slider */}
+                                  {viewMode === 'slider' && matchesToDisplay.length > 1 && (
+                                    <div style={{ display: 'flex', gap: '4px' }}>
+                                      <button
+                                        type="button"
+                                        onClick={() => scrollSlider('prev')}
+                                        disabled={!canScrollLeft}
+                                        title="Partita precedente"
+                                        className="slider-nav-btn"
+                                      >
+                                        <i className="bi bi-chevron-left" style={{ fontSize: '12px' }}></i>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => scrollSlider('next')}
+                                        disabled={!canScrollRight}
+                                        title="Partita successiva"
+                                        className="slider-nav-btn"
+                                      >
+                                        <i className="bi bi-chevron-right" style={{ fontSize: '12px' }}></i>
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Match Cards Display: Slider track or List */}
+                              {viewMode === 'slider' ? (
+                                <div
+                                  ref={sliderRef}
+                                  onScroll={handleSliderScroll}
+                                  onMouseDown={handleSliderMouseDown}
+                                  onClickCapture={handleSliderClickCapture}
+                                  className={`atleta-match-slider-container${isDraggingSlider ? ' is-dragging' : ''}${isSettlingSlider ? ' is-settling' : ''}`}
+                                >
+                                  {[...matchesToDisplay].reverse().map((m, idx) => {
+                                    const matchDateNorm = normDate(m.data);
+                                    const oppNameKey = (m.avversario || '').toUpperCase().trim();
+                                    const oppIdKey = m.avversarioId || h2hOpponentIds[oppNameKey] || '';
+                                    const h2hMatch =
+                                      (oppIdKey && matchDateNorm ? h2hScores[`${oppIdKey}_${matchDateNorm}`] : null) ||
+                                      (oppNameKey && matchDateNorm ? h2hScores[`${oppNameKey}_${matchDateNorm}`] : null) ||
+                                      (oppIdKey ? h2hScores[oppIdKey] : null) ||
+                                      (oppNameKey ? h2hScores[oppNameKey] : null);
+
+                                    const exactScore = m.risultatoSet || h2hMatch?.punteggio;
+                                    const isFetchingScore = !exactScore && Boolean((oppIdKey && loadingH2h[oppIdKey]) || (oppNameKey && loadingH2h[oppNameKey]));
+                                    const displayDate =
+                                      m.data && isRealDate(m.data)
+                                        ? m.data
+                                        : h2hMatch?.data || m.data;
+                                    const hasRealDate = isRealDate(displayDate);
+
+                                    return (
+                                      <div
+                                        key={m.id || idx}
+                                        role="button"
+                                        tabIndex={0}
+                                        onClick={() =>
                                           setSelectedMatchDetail({
                                             ...m,
                                             avversarioId: oppIdKey || m.avversarioId,
                                             data: displayDate,
                                             risultatoSet: exactScore || m.risultatoSet,
-                                          });
+                                          })
                                         }
-                                      }}
-                                      className="atleta-match-card atleta-match-slider-card is-clickable"
-                                      title={`Apri dettaglio incontro contro ${m.avversario}`}
-                                    >
-                                      {/* Top Row: Outcome badge, Giornata/Fase, Punti Guadagnati, and Date */}
-                                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' || e.key === ' ') {
+                                            e.preventDefault();
+                                            setSelectedMatchDetail({
+                                              ...m,
+                                              avversarioId: oppIdKey || m.avversarioId,
+                                              data: displayDate,
+                                              risultatoSet: exactScore || m.risultatoSet,
+                                            });
+                                          }
+                                        }}
+                                        className="atleta-match-card atleta-match-slider-card is-clickable"
+                                        title={`Apri dettaglio incontro contro ${m.avversario}`}
+                                      >
+                                        {/* Top Row: Outcome badge, Giornata/Fase, Punti Guadagnati, and Date */}
+                                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                                            <span className={`match-badge-outcome ${m.isVittoria ? 'is-win' : 'is-loss'}`}>
+                                              {m.isVittoria ? 'VINTA' : 'PERSA'}
+                                            </span>
+
+                                            {m.punti !== undefined && (
+                                              <span
+                                                style={{
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  padding: '2px 7px',
+                                                  borderRadius: '6px',
+                                                  fontSize: '10.5px',
+                                                  fontWeight: 800,
+                                                  fontVariantNumeric: 'tabular-nums',
+                                                  background:
+                                                    m.punti > 0
+                                                      ? 'rgba(22, 163, 74, 0.14)'
+                                                      : m.punti < 0
+                                                        ? 'rgba(220, 38, 38, 0.14)'
+                                                        : 'rgba(148, 163, 184, 0.15)',
+                                                  color:
+                                                    m.punti > 0
+                                                      ? '#16a34a'
+                                                      : m.punti < 0
+                                                        ? '#dc2626'
+                                                        : 'var(--text-muted)',
+                                                }}
+                                                title="Punti guadagnati nella classifica ranking FITeT"
+                                              >
+                                                {m.punti > 0
+                                                  ? `+${m.punti.toLocaleString('it-IT', { maximumFractionDigits: 1 })} pt`
+                                                  : `${m.punti.toLocaleString('it-IT', { maximumFractionDigits: 1 })} pt`}
+                                              </span>
+                                            )}
+
+
+                                          </div>
+                                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                            {m.giornata !== undefined ? (
+                                              <span className="badge badge-neutral" style={{ fontSize: '10px' }}>
+                                                G{m.giornata}
+                                              </span>
+                                            ) : m.fase ? (
+                                              <span className="badge badge-neutral" style={{ fontSize: '10px', textTransform: 'uppercase' }}>
+                                                {m.fase}
+                                              </span>
+                                            ) : !hasRealDate && displayDate ? (
+                                              <span className="badge badge-neutral" style={{ fontSize: '10px' }}>
+                                                {displayDate}
+                                              </span>
+                                            ) : null}
+
+                                            {m.giornata !== undefined && m.fase && m.fase.replace(/^G\.?\s*/i, '') !== String(m.giornata) && (
+                                              <span className="badge badge-neutral" style={{ fontSize: '10px', textTransform: 'uppercase' }}>
+                                                {m.fase}
+                                              </span>
+                                            )}
+
+                                            {hasRealDate && (
+                                              <span
+                                                style={{
+                                                  fontSize: '11.5px',
+                                                  color: 'var(--text-muted)',
+                                                  fontVariantNumeric: 'tabular-nums',
+                                                  flexShrink: 0,
+                                                  display: 'inline-flex',
+                                                  alignItems: 'center',
+                                                  gap: '4px',
+                                                }}
+                                              >
+                                                <i className="bi bi-calendar3" style={{ fontSize: '10px', opacity: 0.75 }}></i>
+                                                <span>{displayDate}</span>
+                                              </span>
+                                            )}
+                                          </div>
+
+                                        </div>
+
+                                        {/* Middle Row: Opponent Name & Event Details */}
+                                        <div style={{ marginBottom: '8px' }}>
+                                          <div className="atleta-opponent-wrap">
+                                            <button
+                                              type="button"
+                                              className="atleta-opponent-link"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                const targetKey = m.avversarioId || m.avversario;
+                                                if (onPreviewAthlete) {
+                                                  onPreviewAthlete(targetKey, m.avversario);
+                                                } else if (onSelectAthlete) {
+                                                  onSelectAthlete(targetKey, m.avversario);
+                                                }
+                                              }}
+                                              title={`Visualizza scheda rapida di ${m.avversario}`}
+                                            >
+                                              <span className="atleta-opponent-text">
+                                                <AthleteAvatar
+                                                  atletaId={oppIdKey || m.avversarioId}
+                                                  nome={m.avversario}
+                                                  size={18}
+                                                />
+                                                <span>{m.avversario}</span>
+                                              </span>
+                                              <i className="bi bi-box-arrow-up-right atleta-opponent-icon"></i>
+                                            </button>
+
+                                            <button
+                                              type="button"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setH2hOpponent({ id: m.avversarioId, name: m.avversario });
+                                              }}
+                                              title={`Visualizza Testa a Testa contro ${m.avversario}`}
+                                              className="btn-h2h-inline"
+                                            >
+                                              <i className="bi bi-arrow-left-right" style={{ fontSize: '9px' }}></i>
+                                              Dati e pronostico IA
+                                            </button>
+                                          </div>
+                                        </div>
+
+                                        {/* Bottom Row: Set Details and Prominent Numeric Score */}
+                                        <div className="match-card-footer">
+                                          {/* Left: Set partials as clean text without pill frames */}
+                                          <div style={{ minWidth: 0, flex: 1 }}>
+                                            {m.sets && m.sets.length > 0 ? (
+                                              <span
+                                                className="match-sets-text"
+                                                title={m.sets.join(', ')}
+                                              >
+                                                {m.sets.join(', ')}
+                                              </span>
+                                            ) : m.fase ? (
+                                              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                                                Fase: <strong style={{ color: 'var(--text-main)' }}>{m.fase}</strong>
+                                              </span>
+                                            ) : (
+                                              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                                                {m.tipo === 'campionato' ? 'Incontro Campionato' : 'Gara Ufficiale'}
+                                              </span>
+                                            )}
+                                          </div>
+
+                                          {/* Right: The big numeric outcome */}
+                                          <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', flexShrink: 0 }}>
+                                            {exactScore ? (
+                                              <div
+                                                className="match-score-big"
+                                                style={{ color: m.isVittoria ? '#16a34a' : '#dc2626' }}
+                                              >
+                                                {exactScore}
+                                              </div>
+                                            ) : isFetchingScore ? (
+                                              <div style={{ display: 'flex', alignItems: 'center', gap: '4px', opacity: 0.8 }}>
+                                                <span
+                                                  className="spinner-border spinner-border-sm"
+                                                  role="status"
+                                                  aria-hidden="true"
+                                                  style={{ width: '12px', height: '12px', borderWidth: '2px', color: m.isVittoria ? '#16a34a' : '#dc2626' }}
+                                                />
+                                                <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Set...</span>
+                                              </div>
+                                            ) : m.punti !== undefined ? (
+                                              <div
+                                                style={{
+                                                  fontSize: '13.5px',
+                                                  fontWeight: '800',
+                                                  color: m.punti > 0 ? '#16a34a' : m.punti < 0 ? '#dc2626' : 'var(--text-muted)',
+                                                  fontVariantNumeric: 'tabular-nums',
+                                                }}
+                                              >
+                                                {m.punti > 0 ? `+${m.punti}` : m.punti} pt
+                                              </div>
+                                            ) : (
+                                              <div
+                                                style={{
+                                                  fontSize: '14px',
+                                                  fontWeight: '800',
+                                                  color: 'var(--text-muted)',
+                                                  fontVariantNumeric: 'tabular-nums',
+                                                }}
+                                              >
+                                                -
+                                              </div>
+                                            )}
+                                          </div>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              ) : (
+                                <div className="atleta-match-list-container">
+                                  {[...matchesToDisplay].reverse().map((m, idx) => {
+                                    const matchDateNorm = normDate(m.data);
+                                    const oppNameKey = (m.avversario || '').toUpperCase().trim();
+                                    const oppIdKey = m.avversarioId || h2hOpponentIds[oppNameKey] || '';
+                                    const h2hMatch =
+                                      (oppIdKey && matchDateNorm ? h2hScores[`${oppIdKey}_${matchDateNorm}`] : null) ||
+                                      (oppNameKey && matchDateNorm ? h2hScores[`${oppNameKey}_${matchDateNorm}`] : null) ||
+                                      (oppIdKey ? h2hScores[oppIdKey] : null) ||
+                                      (oppNameKey ? h2hScores[oppNameKey] : null);
+
+                                    const exactScore = m.risultatoSet || h2hMatch?.punteggio;
+                                    const isFetchingScore = !exactScore && Boolean((oppIdKey && loadingH2h[oppIdKey]) || (oppNameKey && loadingH2h[oppNameKey]));
+                                    const displayDate =
+                                      m.data && isRealDate(m.data)
+                                        ? m.data
+                                        : h2hMatch?.data || m.data;
+                                    const hasRealDate = isRealDate(displayDate);
+
+                                    return (
+                                      <div
+                                        key={m.id || idx}
+                                        className="atleta-match-list-item atleta-match-list-row"
+                                      >
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: '1 1 180px' }}>
                                           <span className={`match-badge-outcome ${m.isVittoria ? 'is-win' : 'is-loss'}`}>
                                             {m.isVittoria ? 'VINTA' : 'PERSA'}
                                           </span>
 
-                                          {m.punti !== undefined && (
-                                            <span
-                                              style={{
-                                                display: 'inline-flex',
-                                                alignItems: 'center',
-                                                padding: '2px 7px',
-                                                borderRadius: '6px',
-                                                fontSize: '10.5px',
-                                                fontWeight: 800,
-                                                fontVariantNumeric: 'tabular-nums',
-                                                background:
-                                                  m.punti > 0
-                                                    ? 'rgba(22, 163, 74, 0.14)'
-                                                    : m.punti < 0
-                                                      ? 'rgba(220, 38, 38, 0.14)'
-                                                      : 'rgba(148, 163, 184, 0.15)',
-                                                color:
-                                                  m.punti > 0
-                                                    ? '#16a34a'
-                                                    : m.punti < 0
-                                                      ? '#dc2626'
-                                                      : 'var(--text-muted)',
-                                              }}
-                                              title="Punti guadagnati nella classifica ranking FITeT"
-                                            >
-                                              {m.punti > 0
-                                                ? `+${m.punti.toLocaleString('it-IT', { maximumFractionDigits: 1 })} pt`
-                                                : `${m.punti.toLocaleString('it-IT', { maximumFractionDigits: 1 })} pt`}
-                                            </span>
-                                          )}
-
-
-                                        </div>
-                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                           {m.giornata !== undefined ? (
                                             <span className="badge badge-neutral" style={{ fontSize: '10px' }}>
                                               G{m.giornata}
@@ -2100,384 +2308,201 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                                             </span>
                                           )}
 
-                                          {hasRealDate && (
+                                          {m.punti !== undefined && (
                                             <span
                                               style={{
-                                                fontSize: '11.5px',
-                                                color: 'var(--text-muted)',
-                                                fontVariantNumeric: 'tabular-nums',
-                                                flexShrink: 0,
                                                 display: 'inline-flex',
                                                 alignItems: 'center',
-                                                gap: '4px',
+                                                padding: '2px 6px',
+                                                borderRadius: '6px',
+                                                fontSize: '10px',
+                                                fontWeight: 800,
+                                                fontVariantNumeric: 'tabular-nums',
+                                                background:
+                                                  m.punti > 0
+                                                    ? 'rgba(22, 163, 74, 0.14)'
+                                                    : m.punti < 0
+                                                      ? 'rgba(220, 38, 38, 0.14)'
+                                                      : 'rgba(148, 163, 184, 0.15)',
+                                                color:
+                                                  m.punti > 0
+                                                    ? '#16a34a'
+                                                    : m.punti < 0
+                                                      ? '#dc2626'
+                                                      : 'var(--text-muted)',
                                               }}
                                             >
-                                              <i className="bi bi-calendar3" style={{ fontSize: '10px', opacity: 0.75 }}></i>
-                                              <span>{displayDate}</span>
+                                              {m.punti > 0
+                                                ? `+${m.punti.toLocaleString('it-IT', { maximumFractionDigits: 1 })} pt`
+                                                : `${m.punti.toLocaleString('it-IT', { maximumFractionDigits: 1 })} pt`}
                                             </span>
                                           )}
+
+                                          <div style={{ minWidth: 0 }}>
+                                            <div className="atleta-list-opponent-wrap">
+                                              <button
+                                                type="button"
+                                                className="atleta-opponent-link"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  const targetKey = m.avversarioId || m.avversario;
+                                                  if (onPreviewAthlete) {
+                                                    onPreviewAthlete(targetKey, m.avversario);
+                                                  } else if (onSelectAthlete) {
+                                                    onSelectAthlete(targetKey, m.avversario);
+                                                  }
+                                                }}
+                                                title={`Visualizza scheda rapida di ${m.avversario}`}
+                                              >
+                                                <span className="atleta-opponent-text">vs {m.avversario}</span>
+                                                <i className="bi bi-box-arrow-up-right atleta-opponent-icon"></i>
+                                              </button>
+
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation();
+                                                  setH2hOpponent({ id: m.avversarioId, name: m.avversario });
+                                                }}
+                                                title={`Visualizza Testa a Testa contro ${m.avversario}`}
+                                                className="btn-h2h-inline"
+                                              >
+                                                <i className="bi bi-arrow-left-right" style={{ fontSize: '8.5px' }}></i>
+                                                Storico Scontri
+                                              </button>
+                                            </div>
+                                            <div
+                                              className="match-event-title-scroll"
+                                              style={{ maxWidth: '260px', fontSize: '11px', color: 'var(--text-muted)', marginTop: '1px' }}
+                                              title={`${m.titolo}${m.sottotitolo ? ` • ${m.sottotitolo}` : ''}`}
+                                            >
+                                              <i className={`bi ${m.tipo === 'torneo' ? 'bi-award' : 'bi-trophy'} me-1`}></i>
+                                              {m.titolo}
+                                              {m.sottotitolo && ` • ${m.sottotitolo}`}
+                                            </div>
+                                          </div>
                                         </div>
 
-                                      </div>
-
-                                      {/* Middle Row: Opponent Name & Event Details */}
-                                      <div style={{ marginBottom: '8px' }}>
-                                        <div className="atleta-opponent-wrap">
-                                          <button
-                                            type="button"
-                                            className="atleta-opponent-link"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              const targetKey = m.avversarioId || m.avversario;
-                                              if (onPreviewAthlete) {
-                                                onPreviewAthlete(targetKey, m.avversario);
-                                              } else if (onSelectAthlete) {
-                                                onSelectAthlete(targetKey, m.avversario);
-                                              }
-                                            }}
-                                            title={`Visualizza scheda rapida di ${m.avversario}`}
-                                          >
-                                            <span className="atleta-opponent-text">
-                                              <AthleteAvatar
-                                                atletaId={oppIdKey || m.avversarioId}
-                                                nome={m.avversario}
-                                                size={18}
-                                              />
-                                              <span>{m.avversario}</span>
-                                            </span>
-                                            <i className="bi bi-box-arrow-up-right atleta-opponent-icon"></i>
-                                          </button>
-
-                                          <button
-                                            type="button"
-                                            onClick={(e) => {
-                                              e.stopPropagation();
-                                              setH2hOpponent({ id: m.avversarioId, name: m.avversario });
-                                            }}
-                                            title={`Visualizza Testa a Testa contro ${m.avversario}`}
-                                            className="btn-h2h-inline"
-                                          >
-                                            <i className="bi bi-arrow-left-right" style={{ fontSize: '9px' }}></i>
-                                            Dati e pronostico IA
-                                          </button>
-                                        </div>
-                                      </div>
-
-                                      {/* Bottom Row: Set Details and Prominent Numeric Score */}
-                                      <div className="match-card-footer">
-                                        {/* Left: Set partials as clean text without pill frames */}
-                                        <div style={{ minWidth: 0, flex: 1 }}>
-                                          {m.sets && m.sets.length > 0 ? (
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                          {m.sets && m.sets.length > 0 && (
                                             <span
-                                              className="match-sets-text"
+                                              style={{
+                                                fontSize: '11px',
+                                                color: 'var(--text-muted)',
+                                                fontVariantNumeric: 'tabular-nums',
+                                                letterSpacing: '0.02em',
+                                              }}
                                               title={m.sets.join(', ')}
                                             >
                                               {m.sets.join(', ')}
                                             </span>
-                                          ) : m.fase ? (
-                                            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                                              Fase: <strong style={{ color: 'var(--text-main)' }}>{m.fase}</strong>
-                                            </span>
-                                          ) : (
-                                            <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                                              {m.tipo === 'campionato' ? 'Incontro Campionato' : 'Gara Ufficiale'}
+                                          )}
+
+                                          {hasRealDate && (
+                                            <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                                              {displayDate}
                                             </span>
                                           )}
-                                        </div>
 
-                                        {/* Right: The big numeric outcome */}
-                                        <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', flexShrink: 0 }}>
-                                          {exactScore ? (
-                                            <div
-                                              className="match-score-big"
-                                              style={{ color: m.isVittoria ? '#16a34a' : '#dc2626' }}
-                                            >
-                                              {exactScore}
-                                            </div>
-                                          ) : isFetchingScore ? (
-                                            <div style={{ display: 'flex', alignItems: 'center', gap: '4px', opacity: 0.8 }}>
+                                          {/* Numeric Result */}
+                                          <div style={{ minWidth: '40px', textAlign: 'right' }}>
+                                            {exactScore ? (
+                                              <span style={{ fontSize: '14px', fontWeight: '800', color: m.isVittoria ? '#16a34a' : '#dc2626', fontVariantNumeric: 'tabular-nums' }}>
+                                                {exactScore}
+                                              </span>
+                                            ) : isFetchingScore ? (
                                               <span
                                                 className="spinner-border spinner-border-sm"
                                                 role="status"
                                                 aria-hidden="true"
-                                                style={{ width: '12px', height: '12px', borderWidth: '2px', color: m.isVittoria ? '#16a34a' : '#dc2626' }}
+                                                style={{ width: '11px', height: '11px', borderWidth: '2px', color: m.isVittoria ? '#16a34a' : '#dc2626' }}
                                               />
-                                              <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Set...</span>
-                                            </div>
-                                          ) : m.punti !== undefined ? (
-                                            <div
-                                              style={{
-                                                fontSize: '13.5px',
-                                                fontWeight: '800',
-                                                color: m.punti > 0 ? '#16a34a' : m.punti < 0 ? '#dc2626' : 'var(--text-muted)',
-                                                fontVariantNumeric: 'tabular-nums',
-                                              }}
-                                            >
-                                              {m.punti > 0 ? `+${m.punti}` : m.punti} pt
-                                            </div>
-                                          ) : (
-                                            <div
-                                              style={{
-                                                fontSize: '14px',
-                                                fontWeight: '800',
-                                                color: 'var(--text-muted)',
-                                                fontVariantNumeric: 'tabular-nums',
-                                              }}
-                                            >
-                                              -
-                                            </div>
-                                          )}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            ) : (
-                              <div className="atleta-match-list-container">
-                                {[...matchesToDisplay].reverse().map((m, idx) => {
-                                  const matchDateNorm = normDate(m.data);
-                                  const oppNameKey = (m.avversario || '').toUpperCase().trim();
-                                  const oppIdKey = m.avversarioId || h2hOpponentIds[oppNameKey] || '';
-                                  const h2hMatch =
-                                    (oppIdKey && matchDateNorm ? h2hScores[`${oppIdKey}_${matchDateNorm}`] : null) ||
-                                    (oppNameKey && matchDateNorm ? h2hScores[`${oppNameKey}_${matchDateNorm}`] : null) ||
-                                    (oppIdKey ? h2hScores[oppIdKey] : null) ||
-                                    (oppNameKey ? h2hScores[oppNameKey] : null);
-
-                                  const exactScore = m.risultatoSet || h2hMatch?.punteggio;
-                                  const isFetchingScore = !exactScore && Boolean((oppIdKey && loadingH2h[oppIdKey]) || (oppNameKey && loadingH2h[oppNameKey]));
-                                  const displayDate =
-                                    m.data && isRealDate(m.data)
-                                      ? m.data
-                                      : h2hMatch?.data || m.data;
-                                  const hasRealDate = isRealDate(displayDate);
-
-                                  return (
-                                    <div
-                                      key={m.id || idx}
-                                      className="atleta-match-list-item atleta-match-list-row"
-                                    >
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: '1 1 180px' }}>
-                                        <span className={`match-badge-outcome ${m.isVittoria ? 'is-win' : 'is-loss'}`}>
-                                          {m.isVittoria ? 'VINTA' : 'PERSA'}
-                                        </span>
-
-                                        {m.giornata !== undefined ? (
-                                          <span className="badge badge-neutral" style={{ fontSize: '10px' }}>
-                                            G{m.giornata}
-                                          </span>
-                                        ) : m.fase ? (
-                                          <span className="badge badge-neutral" style={{ fontSize: '10px', textTransform: 'uppercase' }}>
-                                            {m.fase}
-                                          </span>
-                                        ) : !hasRealDate && displayDate ? (
-                                          <span className="badge badge-neutral" style={{ fontSize: '10px' }}>
-                                            {displayDate}
-                                          </span>
-                                        ) : null}
-
-                                        {m.giornata !== undefined && m.fase && m.fase.replace(/^G\.?\s*/i, '') !== String(m.giornata) && (
-                                          <span className="badge badge-neutral" style={{ fontSize: '10px', textTransform: 'uppercase' }}>
-                                            {m.fase}
-                                          </span>
-                                        )}
-
-                                        {m.punti !== undefined && (
-                                          <span
-                                            style={{
-                                              display: 'inline-flex',
-                                              alignItems: 'center',
-                                              padding: '2px 6px',
-                                              borderRadius: '6px',
-                                              fontSize: '10px',
-                                              fontWeight: 800,
-                                              fontVariantNumeric: 'tabular-nums',
-                                              background:
-                                                m.punti > 0
-                                                  ? 'rgba(22, 163, 74, 0.14)'
-                                                  : m.punti < 0
-                                                    ? 'rgba(220, 38, 38, 0.14)'
-                                                    : 'rgba(148, 163, 184, 0.15)',
-                                              color:
-                                                m.punti > 0
-                                                  ? '#16a34a'
-                                                  : m.punti < 0
-                                                    ? '#dc2626'
-                                                    : 'var(--text-muted)',
-                                            }}
-                                          >
-                                            {m.punti > 0
-                                              ? `+${m.punti.toLocaleString('it-IT', { maximumFractionDigits: 1 })} pt`
-                                              : `${m.punti.toLocaleString('it-IT', { maximumFractionDigits: 1 })} pt`}
-                                          </span>
-                                        )}
-
-                                        <div style={{ minWidth: 0 }}>
-                                          <div className="atleta-list-opponent-wrap">
-                                            <button
-                                              type="button"
-                                              className="atleta-opponent-link"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                const targetKey = m.avversarioId || m.avversario;
-                                                if (onPreviewAthlete) {
-                                                  onPreviewAthlete(targetKey, m.avversario);
-                                                } else if (onSelectAthlete) {
-                                                  onSelectAthlete(targetKey, m.avversario);
-                                                }
-                                              }}
-                                              title={`Visualizza scheda rapida di ${m.avversario}`}
-                                            >
-                                              <span className="atleta-opponent-text">vs {m.avversario}</span>
-                                              <i className="bi bi-box-arrow-up-right atleta-opponent-icon"></i>
-                                            </button>
-
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                setH2hOpponent({ id: m.avversarioId, name: m.avversario });
-                                              }}
-                                              title={`Visualizza Testa a Testa contro ${m.avversario}`}
-                                              className="btn-h2h-inline"
-                                            >
-                                              <i className="bi bi-arrow-left-right" style={{ fontSize: '8.5px' }}></i>
-                                              Storico Scontri
-                                            </button>
-                                          </div>
-                                          <div
-                                            className="match-event-title-scroll"
-                                            style={{ maxWidth: '260px', fontSize: '11px', color: 'var(--text-muted)', marginTop: '1px' }}
-                                            title={`${m.titolo}${m.sottotitolo ? ` • ${m.sottotitolo}` : ''}`}
-                                          >
-                                            <i className={`bi ${m.tipo === 'torneo' ? 'bi-award' : 'bi-trophy'} me-1`}></i>
-                                            {m.titolo}
-                                            {m.sottotitolo && ` • ${m.sottotitolo}`}
+                                            ) : m.punti !== undefined ? (
+                                              <span style={{ fontSize: '12.5px', fontWeight: '800', color: m.punti > 0 ? '#16a34a' : m.punti < 0 ? '#dc2626' : 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
+                                                {m.punti > 0 ? `+${m.punti}` : m.punti} pt
+                                              </span>
+                                            ) : (
+                                              <span style={{ fontSize: '13px', fontWeight: '800', color: 'var(--text-muted)' }}>
+                                                -
+                                              </span>
+                                            )}
                                           </div>
                                         </div>
                                       </div>
-
-                                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                        {m.sets && m.sets.length > 0 && (
-                                          <span
-                                            style={{
-                                              fontSize: '11px',
-                                              color: 'var(--text-muted)',
-                                              fontVariantNumeric: 'tabular-nums',
-                                              letterSpacing: '0.02em',
-                                            }}
-                                            title={m.sets.join(', ')}
-                                          >
-                                            {m.sets.join(', ')}
-                                          </span>
-                                        )}
-
-                                        {hasRealDate && (
-                                          <span style={{ fontSize: '11.5px', color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                                            {displayDate}
-                                          </span>
-                                        )}
-
-                                        {/* Numeric Result */}
-                                        <div style={{ minWidth: '40px', textAlign: 'right' }}>
-                                          {exactScore ? (
-                                            <span style={{ fontSize: '14px', fontWeight: '800', color: m.isVittoria ? '#16a34a' : '#dc2626', fontVariantNumeric: 'tabular-nums' }}>
-                                              {exactScore}
-                                            </span>
-                                          ) : isFetchingScore ? (
-                                            <span
-                                              className="spinner-border spinner-border-sm"
-                                              role="status"
-                                              aria-hidden="true"
-                                              style={{ width: '11px', height: '11px', borderWidth: '2px', color: m.isVittoria ? '#16a34a' : '#dc2626' }}
-                                            />
-                                          ) : m.punti !== undefined ? (
-                                            <span style={{ fontSize: '12.5px', fontWeight: '800', color: m.punti > 0 ? '#16a34a' : m.punti < 0 ? '#dc2626' : 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                                              {m.punti > 0 ? `+${m.punti}` : m.punti} pt
-                                            </span>
-                                          ) : (
-                                            <span style={{ fontSize: '13px', fontWeight: '800', color: 'var(--text-muted)' }}>
-                                              -
-                                            </span>
-                                          )}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            )}
-
-                            {/* Subtle note about federale ranking data format */}
-                            {activeTabResolved === 'ranking' && (
-                              <div className="ranking-federale-note">
-                                <i className="bi bi-info-circle text-primary" style={{ flexShrink: 0 }}></i>
-                                <span>
-                                  <strong>Nota:</strong> Alcuni match potrebbero non essere stati ancora conteggiati ai fini del ranking.
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        );
-                      })()}
-                    </div>
-                  );
-                })()}
-
-                {/* Historical Analytics (Sub-Tabs: Grafico vs Tabella) */}
-                <div style={{ marginTop: '16px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
-                    {atleta.storicoClassifica.length > 0 && (
-                      <div className="pill-switcher-container">
-                        <button
-                          type="button"
-                          onClick={() => setAnalyticsTab('chart')}
-                          className={`pill-switcher-btn ${analyticsTab === 'chart' ? 'active' : ''}`}
-                        >
-                          <i className="bi bi-graph-up me-1"></i>Grafico
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAnalyticsTab('table')}
-                          className={`pill-switcher-btn ${analyticsTab === 'table' ? 'active' : ''}`}
-                        >
-                          <i className="bi bi-table me-1"></i>Tabella ({atleta.storicoClassifica.length})
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  <div style={{ minHeight: '260px' }}>
-                    {analyticsTab === 'chart' ? (
-                      <RatingChart data={atleta.storicoClassifica} athleteName={atleta.anagrafica.nome} hideTitle={true} />
-                    ) : (
-                      atleta.storicoClassifica.length > 0 && (
-                        <div className="atleta-rating-table-wrap">
-                          <div className="modal-ranking-grid">
-                            <div className="grid-header-row">
-                              <div className="grid-th text-center">Data Rilevazione</div>
-                              <div className="grid-th text-center">Categoria</div>
-                              <div className="grid-th text-center">Punti Classifica</div>
-                              <div className="grid-th text-center">Posizione</div>
-                            </div>
-                            {[...atleta.storicoClassifica].reverse().map((s, idx) => (
-                              <div key={idx} className="grid-data-row">
-                                <div className="grid-cell text-center" style={{ color: 'var(--text-muted)' }}>{s.data}</div>
-                                <div className="grid-cell text-center">
-                                  <span className="badge badge-neutral">{s.categoria ? `${s.categoria}ª` : '-'}</span>
+                                    );
+                                  })}
                                 </div>
-                                <div className="grid-cell text-center" style={{ fontWeight: '700', color: 'var(--color-primary-600)' }}>{s.punti} pt</div>
-                                <div className="grid-cell text-center" style={{ color: 'var(--text-muted)' }}>{s.posizione ? `#${s.posizione.toLocaleString('it-IT')}` : '-'}</div>
-                              </div>
-                            ))}
-                          </div>
+                              )}
+
+                              {/* Subtle note about federale ranking data format */}
+                              {activeTabResolved === 'ranking' && (
+                                <div className="ranking-federale-note">
+                                  <i className="bi bi-info-circle text-primary" style={{ flexShrink: 0 }}></i>
+                                  <span>
+                                    <strong>Nota:</strong> Alcuni match potrebbero non essere stati ancora conteggiati ai fini del ranking.
+                                  </span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Historical Analytics (Sub-Tabs: Grafico vs Tabella) */}
+                  <div style={{ marginTop: '16px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+                      {atleta.storicoClassifica.length > 0 && (
+                        <div className="pill-switcher-container">
+                          <button
+                            type="button"
+                            onClick={() => setAnalyticsTab('chart')}
+                            className={`pill-switcher-btn ${analyticsTab === 'chart' ? 'active' : ''}`}
+                          >
+                            <i className="bi bi-graph-up me-1"></i>Grafico
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAnalyticsTab('table')}
+                            className={`pill-switcher-btn ${analyticsTab === 'table' ? 'active' : ''}`}
+                          >
+                            <i className="bi bi-table me-1"></i>Tabella ({atleta.storicoClassifica.length})
+                          </button>
                         </div>
-                      )
-                    )}
+                      )}
+                    </div>
+
+                    <div style={{ minHeight: '260px' }}>
+                      {analyticsTab === 'chart' ? (
+                        <RatingChart data={atleta.storicoClassifica} athleteName={atleta.anagrafica.nome} hideTitle={true} />
+                      ) : (
+                        atleta.storicoClassifica.length > 0 && (
+                          <div className="atleta-rating-table-wrap">
+                            <div className="modal-ranking-grid">
+                              <div className="grid-header-row">
+                                <div className="grid-th text-center">Data Rilevazione</div>
+                                <div className="grid-th text-center">Categoria</div>
+                                <div className="grid-th text-center">Punti Classifica</div>
+                                <div className="grid-th text-center">Posizione</div>
+                              </div>
+                              {[...atleta.storicoClassifica].reverse().map((s, idx) => (
+                                <div key={idx} className="grid-data-row">
+                                  <div className="grid-cell text-center" style={{ color: 'var(--text-muted)' }}>{s.data}</div>
+                                  <div className="grid-cell text-center">
+                                    <span className="badge badge-neutral">{s.categoria ? `${s.categoria}ª` : '-'}</span>
+                                  </div>
+                                  <div className="grid-cell text-center" style={{ fontWeight: '700', color: 'var(--color-primary-600)' }}>{s.punti} pt</div>
+                                  <div className="grid-cell text-center" style={{ color: 'var(--text-muted)' }}>{s.posizione ? `#${s.posizione.toLocaleString('it-IT')}` : '-'}</div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
               )}
             </div>
           )}

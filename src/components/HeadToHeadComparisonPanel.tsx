@@ -1,15 +1,17 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
-import { DettaglioAtleta, HeadToHeadData, PartitaCampionatoAtleta } from '../types/fitet';
-import { fetchAtleta, fetchAtletaCampionatoPartite } from '../services/api';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { DettaglioAtleta, HeadToHeadData, PartitaCampionatoAtleta, UpcomingTorneoRegistration } from '../types/fitet';
+import { fetchAtleta, fetchAtletaCampionatoPartite, fetchMyTorneiRegistrations } from '../services/api';
 import { aggregateAthleteMatchStats } from '../utils/aggregateAthleteStats';
 import {
-  getMyPlayedChampionships,
   getMyPlayerId,
   getMyProfileSnapshot,
 } from '../utils/myProfile';
 import { EloCalculatorModal } from './EloCalculatorModal';
 import { HeadToHeadAIPredictor } from './HeadToHeadAIPredictor';
 import {
+  MATCH_EVENT_OPTIONS,
+  MatchMultiplierKey,
+  SERIE_CAMPIONATO,
   SerieCampionato,
   SingleMatchCalculationResult,
   applySafeguardRating,
@@ -770,15 +772,36 @@ interface HeadToHeadEloSimulation {
     finalRatingA: number;
     finalRatingB: number;
   } | null;
+  activeSelectValue: string;
+  shouldAutoOpen: boolean;
   entryA: HeadToHeadEloEntry;
   entryB: HeadToHeadEloEntry;
 }
+
+const inferTournamentMultiplierKey = (title: string): MatchMultiplierKey => {
+  const s = (title || '').toLowerCase();
+  if (/campionat[oi]\s+italian[oi]/i.test(s) && !/giovanil|veteran|paralimp/i.test(s)) {
+    return 'campionati_italiani_cat';
+  }
+  if (/giovanil|veteran|paralimp/i.test(s)) {
+    return 'tornei_giovanili_vet_para';
+  }
+  if (/top\s*[456]|open\s*[456]|[456]\s*\^|[456]ª/i.test(s)) {
+    return 'tornei_naz_open_456';
+  }
+  return 'campionati_squadre_tornei_std';
+};
 
 const buildEloSimulation = (
   detailA?: DettaglioAtleta | null,
   detailB?: DettaglioAtleta | null,
   metricsA?: AthleteMetrics | null,
-  metricsB?: AthleteMetrics | null
+  metricsB?: AthleteMetrics | null,
+  options?: {
+    selectedEventValue?: string | null;
+    registeredTornei?: UpcomingTorneoRegistration[];
+    isTorneiContext?: boolean;
+  }
 ): HeadToHeadEloSimulation | null => {
   if (!detailA && !detailB) return null;
 
@@ -851,32 +874,57 @@ const buildEloSimulation = (
     }
   }
 
-  // Serie del giocatore salvato nel localStorage (usata come fallback identico a EloCalculatorModal)
-  const myId = getMyPlayerId();
-  const mySnap = getMyProfileSnapshot(myId);
-  const myPlayedCamps =
-    mySnap?.campionatiGiocati && mySnap.campionatiGiocati.length > 0
-      ? mySnap.campionatiGiocati
-      : getMyPlayedChampionships();
+  const registeredTornei = options?.registeredTornei || [];
+  const isTorneiContext = Boolean(options?.isTorneiContext);
+  const hasRegisteredTorneo = registeredTornei.length > 0;
+  const shouldAutoOpen = Boolean(isSameChampionship || hasRegisteredTorneo || isTorneiContext);
 
-  const myMatchedDetail =
-    myId && detailA?.id === myId ? detailA : myId && detailB?.id === myId ? detailB : null;
+  let activeSelectValue = options?.selectedEventValue || '';
+  if (!activeSelectValue) {
+    if ((isTorneiContext || !isSameChampionship) && hasRegisteredTorneo) {
+      activeSelectValue = `reg:${registeredTornei[0].torneoKey}`;
+    } else if (isSameChampionship && sharedSerieId) {
+      activeSelectValue = `serie:${sharedSerieId}`;
+    } else if (hasRegisteredTorneo) {
+      activeSelectValue = `reg:${registeredTornei[0].torneoKey}`;
+    } else {
+      activeSelectValue = 'event:campionati_squadre_tornei_std';
+    }
+  }
 
-  const localSerieId = detectAthleteSerieCampionato(myMatchedDetail, myPlayedCamps);
+  let eventKey = 'campionati_squadre_tornei_std';
+  let eventName = 'Torneo Reg. / Assoluto / Open';
+  let badgeLabel = '1.0×';
 
-  // Stessa identica logica di EloCalculatorModal: usa la serie dell'atleta attivo,
-  // altrimenti quella dal localStorage, altrimenti quella dell'avversario, altrimenti 'D1_M'
-  const serieKeyForA = sharedSerieId || serieIdA || localSerieId || serieIdB || 'D1_M';
-  const serieKeyForB = sharedSerieId || serieIdB || localSerieId || serieIdA || 'D1_M';
-
-  const serieForA = getSerieCampionatoById(serieKeyForA) || getSerieCampionatoById('D1_M')!;
-  const serieForB = getSerieCampionatoById(serieKeyForB) || getSerieCampionatoById('D1_M')!;
+  if (activeSelectValue.startsWith('reg:')) {
+    const key = activeSelectValue.slice(4);
+    const reg = registeredTornei.find((t) => t.torneoKey === key) || registeredTornei[0];
+    if (reg) {
+      const multKey = inferTournamentMultiplierKey(`${reg.torneoNome} ${reg.categoriaLabel}`);
+      const opt = MATCH_EVENT_OPTIONS.find((o) => o.key === multKey) || MATCH_EVENT_OPTIONS[2];
+      eventKey = opt.key;
+      eventName = reg.torneoNome;
+      badgeLabel = `${opt.multiplier.toFixed(1)}×`;
+    }
+  } else if (activeSelectValue.startsWith('serie:')) {
+    const serieId = activeSelectValue.slice(6);
+    const serie = getSerieCampionatoById(serieId) || getSerieCampionatoById('D1_M')!;
+    eventKey = serie.id;
+    eventName = isSameChampionship && sharedSerieId === serie.id && sharedCam?.nome ? sharedCam.nome : serie.label;
+    badgeLabel = `Base ${serie.puntiBase} pt`;
+  } else if (activeSelectValue.startsWith('event:')) {
+    const multKey = activeSelectValue.slice(6);
+    const opt = MATCH_EVENT_OPTIONS.find((o) => o.key === multKey) || MATCH_EVENT_OPTIONS[2];
+    eventKey = opt.key;
+    eventName = opt.shortLabel;
+    badgeLabel = `${opt.multiplier.toFixed(1)}×`;
+  }
 
   const calcA = calculateSingleMatchElo({
     ratingA: pointsA,
     ratingB: pointsB,
     isWin: true,
-    eventKey: serieForA.id,
+    eventKey,
     isMixedGender,
     femalePlayer: femalePlayerA,
   });
@@ -885,36 +933,24 @@ const buildEloSimulation = (
     ratingA: pointsB,
     ratingB: pointsA,
     isWin: true,
-    eventKey: serieForB.id,
+    eventKey,
     isMixedGender,
     femalePlayer: femalePlayerB,
   });
 
-  const campNameA =
-    sharedCam?.nome ||
-    (serieIdA && detailA?.campionatoAttuale?.nome) ||
-    (localSerieId && myPlayedCamps?.[0]?.nome) ||
-    serieForA.label;
-
-  const campNameB =
-    sharedCam?.nome ||
-    (serieIdB && detailB?.campionatoAttuale?.nome) ||
-    (localSerieId && myPlayedCamps?.[0]?.nome) ||
-    serieForB.label;
-
   const entryA: HeadToHeadEloEntry = {
-    key: serieForA.id,
-    name: campNameA,
-    badgeLabel: `Base ${serieForA.puntiBase} pt`,
+    key: eventKey,
+    name: eventName,
+    badgeLabel,
     calc: calcA,
     gain: calcA.effectiveDelta,
     finalRating: applySafeguardRating(pointsA, calcA.effectiveDelta).finalRating,
   };
 
   const entryB: HeadToHeadEloEntry = {
-    key: serieForB.id,
-    name: campNameB,
-    badgeLabel: `Base ${serieForB.puntiBase} pt`,
+    key: eventKey,
+    name: eventName,
+    badgeLabel,
     calc: calcB,
     gain: calcB.effectiveDelta,
     finalRating: applySafeguardRating(pointsB, calcB.effectiveDelta).finalRating,
@@ -928,6 +964,8 @@ const buildEloSimulation = (
     hasValidPoints,
     isSameChampionship: Boolean(sameChampionship),
     sameChampionship,
+    activeSelectValue,
+    shouldAutoOpen,
     entryA,
     entryB,
   };
@@ -941,9 +979,12 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
   h2h,
 }) => {
   const [isOpen, setIsOpen] = useState<boolean>(true);
-  const [isEloOpen, setIsEloOpen] = useState<boolean>(true);
+  const [isEloOpen, setIsEloOpen] = useState<boolean>(false);
+  const userToggledEloRef = useRef<boolean>(false);
   const [isEloModalOpen, setIsEloModalOpen] = useState<boolean>(false);
   const [eloWinner, setEloWinner] = useState<'a' | 'b'>('a');
+  const [selectedEventValue, setSelectedEventValue] = useState<string | null>(null);
+  const [registeredTornei, setRegisteredTornei] = useState<UpcomingTorneoRegistration[]>([]);
   const [profiles, setProfiles] = useState<{
     a: AthleteSnapshot | null;
     b: AthleteSnapshot | null;
@@ -963,6 +1004,10 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
     setError(null);
     setPartialName(null);
     setEloWinner('a');
+    setSelectedEventValue(null);
+    setRegisteredTornei([]);
+    setIsEloOpen(false);
+    userToggledEloRef.current = false;
   }, [pairKey]);
 
   useEffect(() => {
@@ -971,9 +1016,18 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
     let active = true;
 
     const load = async () => {
-      const [resultA, resultB] = await Promise.allSettled([
-        loadAthleteSnapshot(atleta1Id, atleta1Nome),
-        loadAthleteSnapshot(atleta2Id, atleta2Nome),
+      const myId = getMyPlayerId();
+      const mySnap = getMyProfileSnapshot(myId);
+      const regPromise = mySnap?.name
+        ? fetchMyTorneiRegistrations(mySnap.name, mySnap.squadra).catch(() => [])
+        : Promise.resolve([] as UpcomingTorneoRegistration[]);
+
+      const [[resultA, resultB], regTornei] = await Promise.all([
+        Promise.allSettled([
+          loadAthleteSnapshot(atleta1Id, atleta1Nome),
+          loadAthleteSnapshot(atleta2Id, atleta2Nome),
+        ]),
+        regPromise,
       ]);
 
       if (!active) return;
@@ -987,6 +1041,7 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
       }
 
       setProfiles({ a: profileA, b: profileB });
+      setRegisteredTornei(regTornei);
       setLoadedKey(pairKey);
       setPartialName(!profileA ? atleta1Nome : !profileB ? atleta2Nome : null);
       setError(null);
@@ -1011,13 +1066,27 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
     () => buildComparisonGroups(metricsA, metricsB, h2h),
     [metricsA, metricsB, h2h]
   );
+  const isTorneiContext =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('view') === 'tornei';
+
   const eloSim = useMemo(
-    () => buildEloSimulation(profiles.a?.detail, profiles.b?.detail, metricsA, metricsB),
-    [profiles.a, profiles.b, metricsA, metricsB]
+    () =>
+      buildEloSimulation(profiles.a?.detail, profiles.b?.detail, metricsA, metricsB, {
+        selectedEventValue,
+        registeredTornei,
+        isTorneiContext,
+      }),
+    [profiles.a, profiles.b, metricsA, metricsB, selectedEventValue, registeredTornei, isTorneiContext]
   );
 
   const isReady = loadedKey === pairKey;
   const showLoading = !isReady && !error;
+
+  useEffect(() => {
+    if (!isReady || !eloSim || userToggledEloRef.current) return;
+    setIsEloOpen(eloSim.shouldAutoOpen);
+  }, [isReady, eloSim?.shouldAutoOpen]);
 
   const toggleSubtitle = showLoading
     ? 'Recupero ranking, forma e statistiche...'
@@ -1028,7 +1097,9 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
   const eloSubtitle = showLoading
     ? 'Calcolo punti in palio...'
     : eloSim && eloSim.hasValidPoints
-      ? `${eloSim.entryA.name}: +${eloSim.entryA.gain} pt (${shortenName(atleta1Nome)}) · +${eloSim.entryB.gain} pt (${shortenName(atleta2Nome)})`
+      ? !isEloOpen && !eloSim.shouldAutoOpen && !selectedEventValue
+        ? 'Seleziona un torneo o campionato per simulare i punti'
+        : `${eloSim.entryA.name}: +${eloSim.entryA.gain} pt (${shortenName(atleta1Nome)}) · +${eloSim.entryB.gain} pt (${shortenName(atleta2Nome)})`
       : 'Simula i punti in palio nello scontro diretto';
 
   const handleRetry = () => {
@@ -1144,7 +1215,10 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
           <button
             type="button"
             className="h2h-cmp-toggle"
-            onClick={() => setIsEloOpen((v) => !v)}
+            onClick={() => {
+              userToggledEloRef.current = true;
+              setIsEloOpen((v) => !v);
+            }}
             aria-expanded={isEloOpen}
             aria-controls={eloPanelId}
             title={isEloOpen ? 'Chiudi simulatore punti ELO' : 'Apri simulatore punti ELO'}
@@ -1212,7 +1286,7 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
                     </button>
                   </div>
 
-                  {/* 1 sola voce in base al campionato del giocatore dal localStorage */}
+                  {/* Selettore torneo / campionato per il calcolo ELO */}
                   <div className="h2h-elo-tournaments-list">
                     {(() => {
                       const entry = eloWinner === 'a' ? eloSim.entryA : eloSim.entryB;
@@ -1220,9 +1294,37 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
                         <div className="h2h-elo-tournament-row">
                           <div className="h2h-elo-tournament-info">
                             <span className="h2h-elo-mult-badge">{entry.badgeLabel}</span>
-                            <span className="h2h-elo-tournament-name" title={entry.name}>
-                              {entry.name}
-                            </span>
+                            <select
+                              className="h2h-elo-tournament-select"
+                              value={eloSim.activeSelectValue}
+                              onChange={(e) => setSelectedEventValue(e.target.value)}
+                              aria-label="Seleziona torneo o campionato"
+                              title={entry.name}
+                            >
+                              {registeredTornei.length > 0 && (
+                                <optgroup label="Tornei a cui sei iscritto">
+                                  {registeredTornei.map((t) => (
+                                    <option key={t.torneoKey} value={`reg:${t.torneoKey}`}>
+                                      {t.torneoNome}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              <optgroup label="Tornei e Manifestazioni">
+                                {MATCH_EVENT_OPTIONS.map((opt) => (
+                                  <option key={opt.key} value={`event:${opt.key}`}>
+                                    {opt.shortLabel}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              <optgroup label="Campionati a Squadre">
+                                {SERIE_CAMPIONATO.map((s) => (
+                                  <option key={s.id} value={`serie:${s.id}`}>
+                                    {s.label} (Base {s.puntiBase} pt)
+                                  </option>
+                                ))}
+                              </optgroup>
+                            </select>
                           </div>
                           <div className="h2h-elo-tournament-gain">
                             <span className="h2h-elo-gain-pill">+{entry.gain} pt</span>
