@@ -2742,6 +2742,13 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                                       )}
                                     </span>
 
+                                    <AthleteAvatar
+                                      atletaId={entry.player.atletaId || undefined}
+                                      nome={entry.player.nome}
+                                      size={28}
+                                      className="tornei-avatar"
+                                    />
+
                                     <div className="sim-player-main">
                                       <button
                                         type="button"
