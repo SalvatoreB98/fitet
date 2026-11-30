@@ -1403,7 +1403,6 @@
 .miei-torneo-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
 }
@@ -1494,7 +1493,6 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-width: 200px;
   min-height: 58px;
   padding: 8px 14px;
   border-radius: 10px;

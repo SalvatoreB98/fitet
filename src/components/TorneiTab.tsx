@@ -2547,11 +2547,11 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                       {simulationResult.groups.map((group) => {
                         const hasSearchMatch = Boolean(
                           searchQ &&
-                            group.players.some(
-                              (entry) =>
-                                normStr(entry.player.nome).includes(searchQ) ||
-                                normStr(entry.club).includes(searchQ)
-                            )
+                          group.players.some(
+                            (entry) =>
+                              normStr(entry.player.nome).includes(searchQ) ||
+                              normStr(entry.club).includes(searchQ)
+                          )
                         );
                         const hasUserMatch = group.players.some((entry) => {
                           const isMe =
@@ -2591,8 +2591,8 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                                 );
                                 const isRowMatch = Boolean(
                                   searchQ &&
-                                    (normStr(entry.player.nome).includes(searchQ) ||
-                                      normStr(entry.club).includes(searchQ))
+                                  (normStr(entry.player.nome).includes(searchQ) ||
+                                    normStr(entry.club).includes(searchQ))
                                 );
 
                                 return (
@@ -3189,7 +3189,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                           ) : (
                             <>
                               <i className="bi bi-diagram-3-fill" aria-hidden="true"></i>
-                              <span>Vai al torneo</span>
+                              <span>Apri il torneo</span>
                             </>
                           )}
                         </button>
@@ -3201,7 +3201,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                             {item.status === 'in_programma'
                               ? isExpanded
                                 ? 'Nascondi gare'
-                                : `Gare iscritte (${item.upcomingGare?.length || item.gare.length})`
+                                : `Gare alla quale sei iscritto (${item.upcomingGare?.length || item.gare.length})`
                               : isExpanded
                                 ? 'Nascondi partite'
                                 : `Anteprima ${item.partite.length} partite`}
