@@ -1,7 +1,7 @@
 import React, { useMemo, useEffect, useRef, useState, lazy, Suspense } from 'react';
 import './ClassificaTab.css';
 import './StatisticheTab.css';
-import { ChampionshipItem, DashboardData, MatchVideoInfo, PartitaCalendario, SocietaInfo } from '../types/fitet';
+import { ChampionshipItem, DashboardData, MatchVideoInfo, PartitaCalendario, SocietaInfo, UpcomingTorneoRegistration } from '../types/fitet';
 import { LazyYouTubeThumb } from './LazyYouTubeThumb';
 import { TeamLogo } from './TeamLogo';
 import {
@@ -11,7 +11,7 @@ import {
   FavoriteAthlete,
 } from '../utils/favorites';
 import { useRecentHistory } from '../utils/history';
-import { fetchAtleta } from '../services/api';
+import { fetchAtleta, fetchMyTorneiRegistrations } from '../services/api';
 import { AthleteAvatar } from './AthleteAvatar';
 import type { HeadToHeadPlayer } from './HeadToHeadPickerModal';
 import { MyProfileHero } from './MyProfileHero';
@@ -86,6 +86,7 @@ interface HomeTabProps {
   onOpenMySociety?: () => void;
   onOpenSociety?: (societyName?: string) => void;
   onSelectTeam?: (teamName: string, squadraId?: string) => void;
+  onOpenUpcomingTorneo?: (torneo: UpcomingTorneoRegistration) => void;
   mySocietyInfo?: SocietaInfo | null;
 }
 
@@ -111,8 +112,10 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   onOpenMySociety,
   onOpenSociety,
   onSelectTeam,
+  onOpenUpcomingTorneo,
   mySocietyInfo,
 }) => {
+  const [myUpcomingTornei, setMyUpcomingTornei] = useState<UpcomingTorneoRegistration[]>([]);
   const [homeSortField, setHomeSortField] = useState<'pos' | 'nome' | 'g' | 'punti'>('pos');
   const [homeSortAsc, setHomeSortAsc] = useState<boolean>(true);
 
@@ -419,6 +422,42 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       isMounted = false;
     };
   }, []);
+
+  useEffect(() => {
+    const snap = getMyProfileSnapshot();
+    const playerName = (profileStatus.athleteName || snap?.name || '').trim();
+    if (!profileStatus.playerId || !playerName) {
+      setMyUpcomingTornei([]);
+      return;
+    }
+    let active = true;
+    const societyName = (mySocietyInfo?.nome || snap?.squadra || '').trim();
+    fetchMyTorneiRegistrations(playerName, societyName || undefined)
+      .then((list) => {
+        if (active) setMyUpcomingTornei(Array.isArray(list) ? list : []);
+      })
+      .catch(() => {
+        if (active) setMyUpcomingTornei([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [profileStatus.playerId, profileStatus.athleteName, mySocietyInfo?.nome]);
+
+  const myNextTorneo = useMemo(() => {
+    if (myUpcomingTornei.length === 0) return null;
+    const parseDateTs = (d: string) => {
+      const m = (d || '').trim().match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
+      if (!m) return Number.MAX_SAFE_INTEGER;
+      const y = parseInt(m[3], 10);
+      return new Date(y < 100 ? 2000 + y : y, parseInt(m[2], 10) - 1, parseInt(m[1], 10)).getTime();
+    };
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayTs = todayStart.getTime();
+    const sorted = [...myUpcomingTornei].sort((a, b) => parseDateTs(a.data) - parseDateTs(b.data));
+    return sorted.find((t) => parseDateTs(t.data) >= todayTs) || sorted[0];
+  }, [myUpcomingTornei]);
 
   // ── Web Push Notifications (PWA) ──────────────────────────────────────
   const [pushStatus, setPushStatus] = useState<PushNotificationStatus>(() => ({
@@ -891,6 +930,64 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         onChampionshipDetected={handleProfileChampionshipDetected}
         onProfileStatusChange={setProfileStatus}
       />
+
+      {myNextTorneo && (
+        <section
+          className="home-hero home-hero-sub home-next-torneo-card"
+          aria-label="Il mio prossimo torneo"
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '1rem',
+          }}
+        >
+          <div className="home-hero-content w-100">
+            <div className="home-hero-badge-row">
+              <span
+                className="home-hero-pill"
+                style={{
+                  color: 'var(--color-info-text)',
+                  backgroundColor: 'var(--color-info-bg)',
+                  border: '1px solid var(--color-info-border)',
+                }}
+              >
+                <i className="bi bi-calendar-check"></i>
+                <span>Iscritto</span>
+              </span>
+              {myNextTorneo.data && (
+                <span className="home-hero-region">
+                  <i className="bi bi-calendar3"></i>
+                  {myNextTorneo.data}
+                </span>
+              )}
+            </div>
+
+            <h3 className="home-hero-title" title={myNextTorneo.torneoNome}>
+              Torneo in programma
+            </h3>
+            <p></p>
+            <p className="home-hero-subtitle">
+              {myNextTorneo.luogo}
+              {myNextTorneo.gare && myNextTorneo.gare.length > 0
+                ? ` · ${myNextTorneo.gare.map((g) => g.garaNome).join(' · ')}`
+                : ''}
+            </p>
+          </div>
+
+          <div className="home-hero-actions">
+            <button
+              type="button"
+              className="home-hero-btn home-hero-btn-secondary"
+              onClick={() => onOpenUpcomingTorneo?.(myNextTorneo)}
+              title="Apri le gare e gli iscritti del torneo"
+            >
+              <i className="bi bi-diagram-3-fill"></i>
+              <span>Apri torneo</span>
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* ───────────────────────────────────────────────────────────
           AVVISO GIOCATORE SENZA CAMPIONATO

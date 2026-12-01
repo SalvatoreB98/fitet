@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
 import { flushSync } from 'react-dom';
-import { DashboardData, ChampionshipItem, SocietaInfo } from './types/fitet';
+import { DashboardData, ChampionshipItem, SocietaInfo, UpcomingTorneoRegistration } from './types/fitet';
 import { fetchDashboard, fetchCampionati, detectMySociety, type SocietaLookupContext } from './services/api';
 import { Header, MainViewType, ChampionshipTabType, TorneiPortalView } from './components/Header';
 import { useSlideDirection } from './utils/useSlideDirection';
@@ -1298,6 +1298,32 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const stableOpenUpcomingTorneo = useCallback((torneo: UpcomingTorneoRegistration) => {
+    closeAllAppModals();
+    setMainView('tornei');
+    setTorneiTab('miei');
+    localStorage.setItem('fitet_main_view', 'tornei');
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.pathname = '/';
+      url.searchParams.set('view', 'tornei');
+      url.searchParams.set('tab', 'miei');
+      url.searchParams.set('torneoIdt', String(torneo.idt));
+      url.searchParams.set('torneoCom', String(torneo.com));
+      if (torneo.anno) url.searchParams.set('torneoAnno', String(torneo.anno));
+      if (torneo.data) url.searchParams.set('torneoData', torneo.data);
+      if (torneo.luogo) url.searchParams.set('torneoLuogo', torneo.luogo);
+      if (torneo.regione) url.searchParams.set('torneoRegione', torneo.regione);
+      url.searchParams.set('torneoStatus', 'in_programma');
+      window.history.pushState({ view: 'tornei', tab: 'miei' }, '', url.toString());
+      window.setTimeout(() => {
+        window.dispatchEvent(new CustomEvent('fitet:open-torneo-from-url'));
+      }, 40);
+    }
+    trackClick(`Torneo Home: ${torneo.torneoNome}`);
+    window.scrollTo(0, 0);
+  }, []);
+
   const consultingChampionshipObj = useMemo(() => {
     if (!isConsulting || !camId) return null;
     return (
@@ -1421,6 +1447,7 @@ export const App: React.FC = () => {
             onOpenMySociety={stableOpenMySociety}
             onOpenSociety={stableOpenSocietyByName}
             onSelectTeam={stableOpenSquadra}
+            onOpenUpcomingTorneo={stableOpenUpcomingTorneo}
             mySocietyInfo={mySocietyInfo}
           />
         </div>

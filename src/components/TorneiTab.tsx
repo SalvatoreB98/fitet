@@ -1218,6 +1218,20 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
         href: `https://portale.fitet.org/risultati/tornei/dettaglio_torneo.asp?IDT=${idt}&COM=${com}&ANNO=${anno || ''}`,
       };
 
+      const cleanUrl = new URL(window.location.href);
+      for (const key of [
+        'torneoIdt',
+        'torneoCom',
+        'torneoAnno',
+        'torneoLuogo',
+        'torneoData',
+        'torneoRegione',
+        'torneoStatus',
+      ]) {
+        cleanUrl.searchParams.delete(key);
+      }
+      window.history.replaceState(window.history.state, '', cleanUrl.toString());
+
       void handleSelectTorneoRef.current(torneoToOpen);
     };
 
