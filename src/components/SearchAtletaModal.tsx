@@ -38,7 +38,7 @@ export const SearchAtletaModal: React.FC<SearchAtletaModalProps> = ({
   return createPortal(
     <div
       className={`modal-backdrop-simple search-atleta-modal-backdrop ${isClosing ? 'modal-closing' : ''}`}
-      style={{ zIndex: 1100 }}
+      style={{ zIndex: 1800 }}
       onClick={requestClose}
       role="dialog"
       aria-modal="true"

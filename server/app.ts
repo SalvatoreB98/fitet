@@ -3346,6 +3346,14 @@ app.get(['/ai-catalog.json', '/.well-known/ard.json', '/.well-known/ai-catalog.j
 
     app.get('*', (req, res, next) => {
         if (req.path.startsWith('/api')) return next();
+        // Non servire index.html (text/html) per asset/chunk JS/CSS mancanti dopo un deploy
+        if (
+            req.path.startsWith('/assets/') ||
+            req.path.startsWith('/fonts/') ||
+            ANALYTICS_STATIC_ASSET_REGEX.test(req.path)
+        ) {
+            return res.status(404).type('text/plain').send('Not Found');
+        }
         const indexFile = path.join(distPath, 'index.html');
         res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(indexFile, (err) => {

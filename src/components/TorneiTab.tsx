@@ -658,8 +658,21 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
         }
       }
     };
+    const handleCloseAllModals = () => {
+      setIsModalFullscreen(false);
+      setGaraPhaseTab(null);
+      setSelectedGara(null);
+      setGaraData(null);
+      setGaraSearchQuery('');
+      setSelectedTorneo(null);
+      setTorneoDettaglio(null);
+    };
     window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
+    window.addEventListener('fitet:close-modals', handleCloseAllModals);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('fitet:close-modals', handleCloseAllModals);
+    };
   }, []);
 
   useEffect(() => {

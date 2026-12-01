@@ -127,6 +127,16 @@ export const CalendarioTab: React.FC<CalendarioTabProps> = ({
       setSelectedGiornata(initialGiornata);
     }
   }, [initialGiornata]);
+
+  useEffect(() => {
+    const handleCloseAllModals = () => {
+      setSelectedReferto(null);
+      setSelectedVideoData(null);
+      setSelectedPreviewMatch(null);
+    };
+    window.addEventListener('fitet:close-modals', handleCloseAllModals);
+    return () => window.removeEventListener('fitet:close-modals', handleCloseAllModals);
+  }, []);
   const [faseFilter, setFaseFilter] = useState<'all' | 'andata' | 'ritorno'>('all');
   const [isScrolledToCurrent, setIsScrolledToCurrent] = useState(false);
   const [selectedPreviewMatch, setSelectedPreviewMatch] = useState<PartitaCalendario | null>(null);

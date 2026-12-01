@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from 'react';
 import { flushSync } from 'react-dom';
 import { DashboardData, ChampionshipItem, SocietaInfo } from './types/fitet';
 import { fetchDashboard, fetchCampionati, detectMySociety, type SocietaLookupContext } from './services/api';
@@ -9,12 +9,14 @@ import { BottomBar } from './components/BottomBar';
 import { PingPongLoader } from './components/PingPongLoader';
 import { CoffeeNudge } from './components/CoffeeNudge';
 
+const MemoHomeTab = React.memo(HomeTab);
+
 // Lazy loaded tabs
-const ClassificaTab = lazy(() => import('./components/ClassificaTab').then((m) => ({ default: m.ClassificaTab })));
-const CalendarioTab = lazy(() => import('./components/CalendarioTab').then((m) => ({ default: m.CalendarioTab })));
-const StatisticheTab = lazy(() => import('./components/StatisticheTab').then((m) => ({ default: m.StatisticheTab })));
-const ClassificheRankingTab = lazy(() => import('./components/ClassificheRankingTab').then((m) => ({ default: m.ClassificheRankingTab })));
-const TorneiTab = lazy(() => import('./components/TorneiTab').then((m) => ({ default: m.TorneiTab })));
+const ClassificaTab = React.memo(lazy(() => import('./components/ClassificaTab').then((m) => ({ default: m.ClassificaTab }))));
+const CalendarioTab = React.memo(lazy(() => import('./components/CalendarioTab').then((m) => ({ default: m.CalendarioTab }))));
+const StatisticheTab = React.memo(lazy(() => import('./components/StatisticheTab').then((m) => ({ default: m.StatisticheTab }))));
+const ClassificheRankingTab = React.memo(lazy(() => import('./components/ClassificheRankingTab').then((m) => ({ default: m.ClassificheRankingTab }))));
+const TorneiTab = React.memo(lazy(() => import('./components/TorneiTab').then((m) => ({ default: m.TorneiTab }))));
 
 // Lazy loaded modals
 const AtletaModal = lazy(() => import('./components/AtletaModal').then((m) => ({ default: m.AtletaModal })));
@@ -671,12 +673,31 @@ export const App: React.FC = () => {
     );
   };
 
+  const closeAllAppModals = (options?: { keepSearch?: boolean; keepSociety?: boolean }) => {
+    if (!options?.keepSearch) setIsSearchModalOpen(false);
+    setIsChampionshipModalOpen(false);
+    setIsRegioniModalOpen(false);
+    setActiveRegionPage(null);
+    setIsEloCalculatorOpen(false);
+    setIsFavoritesModalOpen(false);
+    setIsInstallModalOpen(false);
+    if (!options?.keepSociety) {
+      setIsSocietyModalOpen(false);
+      setSocietyModalTarget(null);
+      setReturnToSociety(null);
+    }
+    setAthleteStack([]);
+    setSelectedSquadra(null);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('fitet:close-modals'));
+    }
+  };
+
   const handleOpenMySociety = () => {
     trackClick('La mia società');
+    closeAllAppModals({ keepSociety: true });
     setReturnToSociety(null);
     setSocietyModalTarget(null);
-    setSelectedSquadra(null);
-    setAthleteStack([]);
     pushSocietyHistoryState({ societyId: mySocietyId || '' });
     setIsSocietyModalOpen(true);
   };
@@ -873,6 +894,7 @@ export const App: React.FC = () => {
   };
 
   const handleMainViewChange = (view: MainViewType) => {
+    closeAllAppModals();
     setMainView(view);
     localStorage.setItem('fitet_main_view', view);
 
@@ -905,7 +927,15 @@ export const App: React.FC = () => {
         url.searchParams.set('view', 'campionato');
         url.searchParams.set('tab', championshipTab);
       }
-      window.history.pushState({ ...(window.history.state || {}), view }, '', url.toString());
+      const nextState = { ...(window.history.state || {}), view } as Record<string, unknown>;
+      delete nextState.athleteId;
+      delete nextState.athleteName;
+      delete nextState.pushedByApp;
+      delete nextState.societyModal;
+      delete nextState.societyId;
+      delete nextState.societyQuery;
+      delete nextState.torneoModalStep;
+      window.history.pushState(nextState, '', url.toString());
     }
 
     trackClick(flowTarget);
@@ -1205,6 +1235,79 @@ export const App: React.FC = () => {
     athleteStack.length > 0 ||
     Boolean(selectedSquadra);
 
+  // Handler stabilizzati per evitare re-render delle tab nascoste durante il cambio vista (INP)
+  const appHandlersRef = useRef({
+    handleMainViewChange,
+    handleSelectChampionship,
+    handleAutoSelectProfileChampionship,
+    handleReturnToMyChampionship,
+    handleCloseConsultation,
+    handleOpenMySociety,
+    handleOpenSocietyByName,
+    handleOpenSquadra,
+    handleTorneiTabChange,
+    setSelectedAthlete,
+  });
+  appHandlersRef.current = {
+    handleMainViewChange,
+    handleSelectChampionship,
+    handleAutoSelectProfileChampionship,
+    handleReturnToMyChampionship,
+    handleCloseConsultation,
+    handleOpenMySociety,
+    handleOpenSocietyByName,
+    handleOpenSquadra,
+    handleTorneiTabChange,
+    setSelectedAthlete,
+  };
+
+  const stableMainViewChange = useCallback((view: MainViewType) => appHandlersRef.current.handleMainViewChange(view), []);
+  const stableSelectChampionship = useCallback((newCam: number, newAnno?: number) => appHandlersRef.current.handleSelectChampionship(newCam, newAnno), []);
+  const stableAutoSelectProfileChampionship = useCallback((newCam: number) => appHandlersRef.current.handleAutoSelectProfileChampionship(newCam), []);
+  const stableReturnToMyChampionship = useCallback(() => appHandlersRef.current.handleReturnToMyChampionship(), []);
+  const stableCloseConsultation = useCallback(() => appHandlersRef.current.handleCloseConsultation(), []);
+  const stableOpenMySociety = useCallback(() => appHandlersRef.current.handleOpenMySociety(), []);
+  const stableOpenSocietyByName = useCallback((societyName?: string, context?: SocietaLookupContext) => appHandlersRef.current.handleOpenSocietyByName(societyName, context), []);
+  const stableOpenSquadra = useCallback((teamName: string, squadraId?: string) => appHandlersRef.current.handleOpenSquadra(teamName, squadraId), []);
+  const stableTorneiTabChange = useCallback((tab: TorneiPortalView) => appHandlersRef.current.handleTorneiTabChange(tab), []);
+  const stableOpenAtleta = useCallback((id: string, name: string) => appHandlersRef.current.setSelectedAthlete({ id, name, fromReferto: false }), []);
+  const stableOpenAtletaFromReferto = useCallback((id: string, name: string) => appHandlersRef.current.setSelectedAthlete({ id, name, fromReferto: true }), []);
+  const stableOpenSearchWithTrack = useCallback(() => {
+    trackClick('Ricerca Atleta');
+    setIsSearchModalOpen(true);
+  }, []);
+  const stableOpenSearch = useCallback(() => setIsSearchModalOpen(true), []);
+  const stableOpenChampionshipModal = useCallback(() => {
+    trackClick('Modale Campionato');
+    setIsChampionshipModalOpen(true);
+  }, []);
+  const stableOpenInstallAppModal = useCallback(() => {
+    trackClick('Installa App');
+    setIsInstallModalOpen(true);
+  }, []);
+  const stableClearTeamFilter = useCallback(() => setSelectedTeamFilter(null), []);
+  const stableSelectTeamFilter = useCallback((team: string) => setSelectedTeamFilter(team), []);
+  const stableHomeNavigateTab = useCallback((tab: string) => {
+    if (tab === 'cercaAtleta') {
+      trackClick('Ricerca Atleta');
+      setIsSearchModalOpen(true);
+    } else if (['classifica', 'calendario', 'statistiche'].includes(tab)) {
+      setMainView('campionato');
+      setChampionshipTab(tab as ChampionshipTabType);
+      trackClick(`Campionato: ${tab}`);
+    }
+  }, []);
+
+  const consultingChampionshipObj = useMemo(() => {
+    if (!isConsulting || !camId) return null;
+    return (
+      campionati.find((c) => c.id === camId) ||
+      (data?.championship?.id === camId
+        ? data.championship
+        : { id: camId, nome: `Campionato #${camId}` })
+    );
+  }, [isConsulting, camId, campionati, data?.championship]);
+
   return (
     <div className="portal-container">
       {/* Motion Graphic Intro (first access only) */}
@@ -1297,48 +1400,26 @@ export const App: React.FC = () => {
           aria-labelledby="tab-home"
           hidden={mainView !== 'home'}
         >
-          <HomeTab
+          <MemoHomeTab
             currentCamId={camId}
             myCamId={myCamId}
             isConsulting={isConsulting}
-            consultingChampionship={
-              isConsulting && camId
-                ? campionati.find((c) => c.id === camId) ||
-                (data?.championship?.id === camId
-                  ? data.championship
-                  : { id: camId, nome: `Campionato #${camId}` })
-                : null
-            }
-            onReturnToMyChampionship={handleReturnToMyChampionship}
-            onCloseConsultation={handleCloseConsultation}
+            consultingChampionship={consultingChampionshipObj}
+            onReturnToMyChampionship={stableReturnToMyChampionship}
+            onCloseConsultation={stableCloseConsultation}
             annoId={annoId}
             currentChampionship={data?.championship}
             campionati={campionati}
             isLoadingCampionati={loadingCampionati}
-            onSelectChampionship={handleSelectChampionship}
-            onAutoSelectProfileChampionship={handleAutoSelectProfileChampionship}
-            onNavigateTab={(tab) => {
-              if (tab === 'cercaAtleta') {
-                trackClick('Ricerca Atleta');
-                setIsSearchModalOpen(true);
-              } else if (['classifica', 'calendario', 'statistiche'].includes(tab)) {
-                setMainView('campionato');
-                setChampionshipTab(tab as ChampionshipTabType);
-                trackClick(`Campionato: ${tab}`);
-              }
-            }}
-            onOpenChampionshipModal={() => {
-              trackClick('Modale Campionato');
-              setIsChampionshipModalOpen(true);
-            }}
-            onOpenInstallAppModal={() => {
-              trackClick('Installa App');
-              setIsInstallModalOpen(true);
-            }}
-            onOpenAtletaModal={(id, name) => setSelectedAthlete({ id, name, fromReferto: false })}
+            onSelectChampionship={stableSelectChampionship}
+            onAutoSelectProfileChampionship={stableAutoSelectProfileChampionship}
+            onNavigateTab={stableHomeNavigateTab}
+            onOpenChampionshipModal={stableOpenChampionshipModal}
+            onOpenInstallAppModal={stableOpenInstallAppModal}
+            onOpenAtletaModal={stableOpenAtleta}
             dashboardData={data}
-            onOpenMySociety={handleOpenMySociety}
-            onOpenSociety={handleOpenSocietyByName}
+            onOpenMySociety={stableOpenMySociety}
+            onOpenSociety={stableOpenSocietyByName}
             mySocietyInfo={mySocietyInfo}
           />
         </div>
@@ -1353,8 +1434,8 @@ export const App: React.FC = () => {
         >
           <Suspense fallback={<PingPongLoader />}>
             <ClassificheRankingTab
-              onOpenAtletaModal={(id, name) => setSelectedAthlete({ id, name, fromReferto: false })}
-              onOpenSearchModal={() => setIsSearchModalOpen(true)}
+              onOpenAtletaModal={stableOpenAtleta}
+              onOpenSearchModal={stableOpenSearch}
               isActive={mainView === 'classifiche'}
             />
           </Suspense>
@@ -1370,9 +1451,9 @@ export const App: React.FC = () => {
         >
           <Suspense fallback={<PingPongLoader />}>
             <TorneiTab
-              onOpenAtletaModal={(id, name) => setSelectedAthlete({ id, name, fromReferto: false })}
+              onOpenAtletaModal={stableOpenAtleta}
               portalView={torneiTab}
-              onPortalViewChange={handleTorneiTabChange}
+              onPortalViewChange={stableTorneiTabChange}
               onUpdateCounts={setTorneiCounts}
               isActive={mainView === 'tornei'}
             />
@@ -1452,7 +1533,7 @@ export const App: React.FC = () => {
               >
                 <ClassificaTab
                   classifica={data.classifica}
-                  onSelectTeam={handleOpenSquadra}
+                  onSelectTeam={stableOpenSquadra}
                   camId={camId ?? undefined}
                   championshipName={headerChampionshipName}
                 />
@@ -1476,10 +1557,10 @@ export const App: React.FC = () => {
                   currentCamId={camId ?? undefined}
                   annoId={annoId}
                   initialGiornata={selectedGiornataFilter}
-                  onClearTeamFilter={() => setSelectedTeamFilter(null)}
-                  onSelectTeamFilter={(team) => setSelectedTeamFilter(team)}
-                  onOpenSquadraModal={handleOpenSquadra}
-                  onOpenAtletaModal={(id, name) => setSelectedAthlete({ id, name, fromReferto: true })}
+                  onClearTeamFilter={stableClearTeamFilter}
+                  onSelectTeamFilter={stableSelectTeamFilter}
+                  onOpenSquadraModal={stableOpenSquadra}
+                  onOpenAtletaModal={stableOpenAtletaFromReferto}
                   isActive={mainView === 'campionato' && championshipTab === 'calendario'}
                 />
               </div>
@@ -1494,7 +1575,7 @@ export const App: React.FC = () => {
               >
                 <StatisticheTab
                   statistiche={data.statisticheAtleti}
-                  onOpenAtletaModal={(id, name) => setSelectedAthlete({ id, name, fromReferto: false })}
+                  onOpenAtletaModal={stableOpenAtleta}
                   camId={camId ?? undefined}
                   championshipName={headerChampionshipName}
                 />
@@ -1558,12 +1639,9 @@ export const App: React.FC = () => {
       {/* Fixed Rounded Bottom Bar */}
       <BottomBar
         activeView={mainView}
-        onChangeView={handleMainViewChange}
-        onOpenSearchModal={() => {
-          trackClick('Ricerca Atleta');
-          setIsSearchModalOpen(true);
-        }}
-        onOpenMySociety={handleOpenMySociety}
+        onChangeView={stableMainViewChange}
+        onOpenSearchModal={stableOpenSearchWithTrack}
+        onOpenMySociety={stableOpenMySociety}
         mySocietyInfo={mySocietyInfo}
       />
 

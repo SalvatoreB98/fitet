@@ -21,6 +21,37 @@ import {
   navigateToNotificationUrl,
 } from './utils/notificationNavigation';
 
+// Se dopo un nuovo deploy un chunk lazy vecchio non esiste più sul server,
+// ricarica una sola volta la pagina per scaricare il nuovo index.html e i nuovi asset.
+const RELOAD_COOLDOWN_MS = 15_000;
+const tryReloadOnStaleChunk = () => {
+  try {
+    const last = Number(sessionStorage.getItem('fitet_chunk_reload_at') || '0');
+    const now = Date.now();
+    if (now - last < RELOAD_COOLDOWN_MS) return;
+    sessionStorage.setItem('fitet_chunk_reload_at', String(now));
+    window.location.reload();
+  } catch {
+    window.location.reload();
+  }
+};
+
+window.addEventListener('vite:preloadError', (event) => {
+  event.preventDefault();
+  tryReloadOnStaleChunk();
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  const msg = String((event.reason && (event.reason.message || event.reason)) || '');
+  if (
+    msg.includes('Failed to fetch dynamically imported module') ||
+    msg.includes('Importing a module script failed')
+  ) {
+    event.preventDefault();
+    tryReloadOnStaleChunk();
+  }
+});
+
 // Registra il service worker per le Web Push Notifications (PWA).
 // È idempotente e non blocca il rendering dell'app.
 registerServiceWorker().catch(() => undefined);

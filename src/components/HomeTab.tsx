@@ -161,6 +161,17 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     setIsH2hPickerOpen(true);
   };
 
+  useEffect(() => {
+    const handleCloseAllModals = () => {
+      setIsSearchAtletaModalOpen(false);
+      setIsH2hPickerOpen(false);
+      setH2hPlayers(null);
+      setSelectedHomeVideo(null);
+    };
+    window.addEventListener('fitet:close-modals', handleCloseAllModals);
+    return () => window.removeEventListener('fitet:close-modals', handleCloseAllModals);
+  }, []);
+
   // ── Video Recenti (in fondo alla Home) ────────────────────────────────
   const [homeVideos, setHomeVideos] = useState<MatchVideoInfo[]>([]);
   const [selectedHomeVideo, setSelectedHomeVideo] = useState<MatchVideoInfo | null>(null);
