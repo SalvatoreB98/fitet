@@ -12208,6 +12208,8 @@ app.post("/api/tornei/iscritti-punti", async (req, res) => {
   }
 });
 app.get("/api/tornei/gara", async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.setHeader("CDN-Cache-Control", "no-store");
   const idt = parseInt(req.query.idt, 10);
   const com = parseInt(req.query.com, 10) || 30;
   const garaId = (req.query.gara || "").trim();
@@ -12285,7 +12287,7 @@ app.get("/api/tornei/gara", async (req, res) => {
           turniTabellone: [],
           partiteTabellone: []
         };
-        cacheService.set(cacheKey, fallbackPayload, 15 * 60 * 1e3);
+        cacheService.set(cacheKey, fallbackPayload, 5 * 60 * 1e3);
         return res.json(fallbackPayload);
       }
     }
@@ -12297,10 +12299,16 @@ app.get("/api/tornei/gara", async (req, res) => {
     } : meta.turniTabellone.length > 0 ? meta.turniTabellone[0] : null;
     const [gironiHtml, tabelloneHtml] = await Promise.all([
       activeGironiRange ? FitetClient.fetchHtml(
-        `${baseUrl}/risultati.php?COD_1=${activeGironiRange.cod1}&COD_2=${activeGironiRange.cod2}&IDT=${idt}&ANNO=${anno}&GARA=${encodeURIComponent(garaId)}&COM=${com}`
+        `${baseUrl}/risultati.php?COD_1=${activeGironiRange.cod1}&COD_2=${activeGironiRange.cod2}&IDT=${idt}&ANNO=${anno}&GARA=${encodeURIComponent(garaId)}&COM=${com}`,
+        false,
+        void 0,
+        forceRefresh
       ).catch(() => "") : Promise.resolve(""),
       activeTurno ? FitetClient.fetchHtml(
-        isDoppio ? `${baseUrl}/risultati_tabellone_doppio.php?ANNO=${anno}&TURNO=${activeTurno.turno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}` : `${baseUrl}/risultati_tabellone.php?TAB=${activeTurno.tab}&TURNO=${activeTurno.turno}&ANNO=${anno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`
+        isDoppio ? `${baseUrl}/risultati_tabellone_doppio.php?ANNO=${anno}&TURNO=${activeTurno.turno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}` : `${baseUrl}/risultati_tabellone.php?TAB=${activeTurno.tab}&TURNO=${activeTurno.turno}&ANNO=${anno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`,
+        false,
+        void 0,
+        forceRefresh
       ).catch(() => "") : Promise.resolve("")
     ]);
     const gironi = parseRisultatiGironi(gironiHtml, mapping);
@@ -12310,7 +12318,10 @@ app.get("/api/tornei/gara", async (req, res) => {
       const fallbackTurniResults = await Promise.all(
         candidateTurni.map(async (t) => {
           const html = await FitetClient.fetchHtml(
-            isDoppio ? `${baseUrl}/risultati_tabellone_doppio.php?ANNO=${anno}&TURNO=${t.turno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}` : `${baseUrl}/risultati_tabellone.php?TAB=${t.tab}&TURNO=${t.turno}&ANNO=${anno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`
+            isDoppio ? `${baseUrl}/risultati_tabellone_doppio.php?ANNO=${anno}&TURNO=${t.turno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}` : `${baseUrl}/risultati_tabellone.php?TAB=${t.tab}&TURNO=${t.turno}&ANNO=${anno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`,
+            false,
+            void 0,
+            forceRefresh
           ).catch(() => "");
           return { turnoObj: t, matches: parseRisultatiTabellone(html, mapping) };
         })
@@ -12329,7 +12340,10 @@ app.get("/api/tornei/gara", async (req, res) => {
             return { tab: t.tab, turno: t.turno, label: t.label, matches: partiteTabellone };
           }
           const html = await FitetClient.fetchHtml(
-            isDoppio ? `${baseUrl}/risultati_tabellone_doppio.php?ANNO=${anno}&TURNO=${t.turno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}` : `${baseUrl}/risultati_tabellone.php?TAB=${t.tab}&TURNO=${t.turno}&ANNO=${anno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`
+            isDoppio ? `${baseUrl}/risultati_tabellone_doppio.php?ANNO=${anno}&TURNO=${t.turno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}` : `${baseUrl}/risultati_tabellone.php?TAB=${t.tab}&TURNO=${t.turno}&ANNO=${anno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`,
+            false,
+            void 0,
+            forceRefresh
           ).catch(() => "");
           return { tab: t.tab, turno: t.turno, label: t.label, matches: parseRisultatiTabellone(html, mapping) };
         })
@@ -12342,7 +12356,10 @@ app.get("/api/tornei/gara", async (req, res) => {
     const hasPlayedBracket = allTurniTabellone.length > 0 || partiteTabellone.length > 0;
     if (!hasPlayedGironi && !hasPlayedBracket && reqCod1 === void 0 && reqCod2 === void 0 && reqTab === void 0 && reqTurno === void 0) {
       const iscrHtml = await FitetClient.fetchHtml(
-        `${baseUrl}/iscrizioni_gara.php?GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`
+        `${baseUrl}/iscrizioni_gara.php?GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`,
+        false,
+        void 0,
+        forceRefresh
       ).catch(() => "");
       const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
       if (parsedIscr.iscritti.length > 0) {
@@ -12362,7 +12379,7 @@ app.get("/api/tornei/gara", async (req, res) => {
           turniTabellone: [],
           partiteTabellone: []
         };
-        cacheService.set(cacheKey, fallbackPayload, 15 * 60 * 1e3);
+        cacheService.set(cacheKey, fallbackPayload, 5 * 60 * 1e3);
         return res.json(fallbackPayload);
       }
     }
