@@ -773,7 +773,6 @@ interface HeadToHeadEloSimulation {
     finalRatingB: number;
   } | null;
   activeSelectValue: string;
-  shouldAutoOpen: boolean;
   entryA: HeadToHeadEloEntry;
   entryB: HeadToHeadEloEntry;
 }
@@ -877,7 +876,6 @@ const buildEloSimulation = (
   const registeredTornei = options?.registeredTornei || [];
   const isTorneiContext = Boolean(options?.isTorneiContext);
   const hasRegisteredTorneo = registeredTornei.length > 0;
-  const shouldAutoOpen = Boolean(isSameChampionship || hasRegisteredTorneo || isTorneiContext);
 
   let activeSelectValue = options?.selectedEventValue || '';
   if (!activeSelectValue) {
@@ -965,7 +963,6 @@ const buildEloSimulation = (
     isSameChampionship: Boolean(sameChampionship),
     sameChampionship,
     activeSelectValue,
-    shouldAutoOpen,
     entryA,
     entryB,
   };
@@ -980,7 +977,6 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
 }) => {
   const [isOpen, setIsOpen] = useState<boolean>(true);
   const [isEloOpen, setIsEloOpen] = useState<boolean>(false);
-  const userToggledEloRef = useRef<boolean>(false);
   const [isEloModalOpen, setIsEloModalOpen] = useState<boolean>(false);
   const [eloWinner, setEloWinner] = useState<'a' | 'b'>('a');
   const [selectedEventValue, setSelectedEventValue] = useState<string | null>(null);
@@ -1007,7 +1003,6 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
     setSelectedEventValue(null);
     setRegisteredTornei([]);
     setIsEloOpen(false);
-    userToggledEloRef.current = false;
   }, [pairKey]);
 
   useEffect(() => {
@@ -1083,11 +1078,6 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
   const isReady = loadedKey === pairKey;
   const showLoading = !isReady && !error;
 
-  useEffect(() => {
-    if (!isReady || !eloSim || userToggledEloRef.current) return;
-    setIsEloOpen(eloSim.shouldAutoOpen);
-  }, [isReady, eloSim?.shouldAutoOpen]);
-
   const toggleSubtitle = showLoading
     ? 'Recupero ranking, forma e statistiche...'
     : error
@@ -1097,7 +1087,7 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
   const eloSubtitle = showLoading
     ? 'Calcolo punti in palio...'
     : eloSim && eloSim.hasValidPoints
-      ? !isEloOpen && !eloSim.shouldAutoOpen && !selectedEventValue
+      ? !isEloOpen && !selectedEventValue
         ? 'Seleziona un torneo o campionato per simulare i punti'
         : `${eloSim.entryA.name}: +${eloSim.entryA.gain} pt (${shortenName(atleta1Nome)}) · +${eloSim.entryB.gain} pt (${shortenName(atleta2Nome)})`
       : 'Simula i punti in palio nello scontro diretto';
@@ -1215,10 +1205,7 @@ export const HeadToHeadComparisonPanel: React.FC<HeadToHeadComparisonPanelProps>
           <button
             type="button"
             className="h2h-cmp-toggle"
-            onClick={() => {
-              userToggledEloRef.current = true;
-              setIsEloOpen((v) => !v);
-            }}
+            onClick={() => setIsEloOpen((v) => !v)}
             aria-expanded={isEloOpen}
             aria-controls={eloPanelId}
             title={isEloOpen ? 'Chiudi simulatore punti ELO' : 'Apri simulatore punti ELO'}
