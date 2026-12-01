@@ -1,7 +1,7 @@
 import React, { useMemo, useEffect, useRef, useState, lazy, Suspense } from 'react';
 import './ClassificaTab.css';
 import './StatisticheTab.css';
-import { ChampionshipItem, DashboardData, MatchVideoInfo, SocietaInfo } from '../types/fitet';
+import { ChampionshipItem, DashboardData, MatchVideoInfo, PartitaCalendario, SocietaInfo } from '../types/fitet';
 import { LazyYouTubeThumb } from './LazyYouTubeThumb';
 import { TeamLogo } from './TeamLogo';
 import {
@@ -21,6 +21,7 @@ const MatchVideoModal = lazy(() => import('./MatchVideoModal').then((m) => ({ de
 const SearchAtletaModal = lazy(() => import('./SearchAtletaModal').then((m) => ({ default: m.SearchAtletaModal })));
 const HeadToHeadModal = lazy(() => import('./HeadToHeadModal').then((m) => ({ default: m.HeadToHeadModal })));
 const HeadToHeadPickerModal = lazy(() => import('./HeadToHeadPickerModal').then((m) => ({ default: m.HeadToHeadPickerModal })));
+const TeamMatchPreviewModal = lazy(() => import('./TeamMatchPreviewModal').then((m) => ({ default: m.TeamMatchPreviewModal })));
 import {
   getMyPlayerId,
   getMyProfileSnapshot,
@@ -123,6 +124,90 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       setHomeSortAsc(field === 'pos' || field === 'nome');
     }
   };
+
+  const myTeamNameNorm = useMemo(() => {
+    const playerId = getMyPlayerId();
+    if (playerId && dashboardData?.statisticheAtleti) {
+      const matched = dashboardData.statisticheAtleti.find(
+        (st) => st.atletaId && String(st.atletaId) === String(playerId)
+      );
+      if (matched?.squadra) return matched.squadra.trim().toLowerCase();
+    }
+    const played = getMyPlayedChampionships().find((p) => p.camId === currentCamId);
+    if (played?.squadra) return played.squadra.trim().toLowerCase();
+    if (mySocietyInfo?.nome) return mySocietyInfo.nome.trim().toLowerCase();
+    return '';
+  }, [dashboardData?.statisticheAtleti, currentCamId, mySocietyInfo?.nome]);
+
+  const nextMatchInfo = useMemo(() => {
+    const cal = dashboardData?.calendario || [];
+    if (cal.length === 0) return null;
+
+    const isBye = (name?: string | null) => /^(riposo|bye|-)$/i.test((name || '').trim());
+    const parseMatchTimestamp = (dateStr?: string, timeStr?: string): number => {
+      if (!dateStr) return Number.MAX_SAFE_INTEGER;
+      const m = dateStr.trim().match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
+      if (!m) return Number.MAX_SAFE_INTEGER;
+      const day = parseInt(m[1], 10);
+      const month = parseInt(m[2], 10) - 1;
+      const yearRaw = parseInt(m[3], 10);
+      const year = yearRaw < 100 ? 2000 + yearRaw : yearRaw;
+      let hours = 23;
+      let minutes = 59;
+      if (timeStr) {
+        const tm = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+        if (tm) {
+          hours = parseInt(tm[1], 10);
+          minutes = parseInt(tm[2], 10);
+        }
+      }
+      return new Date(year, month, day, hours, minutes, 0, 0).getTime();
+    };
+
+    const candidates: Array<{
+      match: PartitaCalendario;
+      giornata: number;
+      fase: 'andata' | 'ritorno';
+      ts: number;
+      involvesMyTeam: boolean;
+    }> = [];
+
+    for (const g of cal) {
+      const blocks: Array<{ fase: 'andata' | 'ritorno'; list: PartitaCalendario[] }> = [
+        { fase: 'andata', list: g.partiteAndata || [] },
+        { fase: 'ritorno', list: g.partiteRitorno || [] },
+      ];
+      for (const block of blocks) {
+        for (const m of block.list) {
+          if (m.disputato) continue;
+          if (isBye(m.squadraCasa) || isBye(m.squadraOspite)) continue;
+          const casaNorm = m.squadraCasa.trim().toLowerCase();
+          const ospiteNorm = m.squadraOspite.trim().toLowerCase();
+          const involvesMyTeam = Boolean(
+            myTeamNameNorm && (casaNorm === myTeamNameNorm || ospiteNorm === myTeamNameNorm)
+          );
+          candidates.push({
+            match: m,
+            giornata: g.numero,
+            fase: block.fase,
+            ts: parseMatchTimestamp(m.data, m.ora),
+            involvesMyTeam,
+          });
+        }
+      }
+    }
+
+    if (candidates.length === 0) return null;
+    const myMatches = myTeamNameNorm ? candidates.filter((c) => c.involvesMyTeam) : [];
+    const pool = myMatches.length > 0 ? myMatches : candidates;
+
+    const todayStart = new Date();
+    todayStart.setHours(0, 0, 0, 0);
+    const todayTs = todayStart.getTime();
+
+    const sorted = [...pool].sort((a, b) => a.ts - b.ts || a.giornata - b.giornata);
+    return sorted.find((c) => c.ts >= todayTs) || sorted[0];
+  }, [dashboardData?.calendario, myTeamNameNorm]);
 
   const sortedHomeClassifica = useMemo(() => {
     const list = dashboardData?.classifica || [];
@@ -236,6 +321,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
   // Modale Testa a Testa (selezione due atleti + storico FITeT)
   const [isH2hPickerOpen, setIsH2hPickerOpen] = useState(false);
+  const [selectedNextMatchPreview, setSelectedNextMatchPreview] = useState<PartitaCalendario | null>(null);
   const [h2hPlayers, setH2hPlayers] = useState<{
     player1: HeadToHeadPlayer;
     player2: HeadToHeadPlayer;
@@ -252,6 +338,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       setIsH2hPickerOpen(false);
       setH2hPlayers(null);
       setSelectedHomeVideo(null);
+      setSelectedNextMatchPreview(null);
     };
     window.addEventListener('fitet:close-modals', handleCloseAllModals);
     return () => window.removeEventListener('fitet:close-modals', handleCloseAllModals);
@@ -992,6 +1079,82 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </>
         )}
       </section>
+      {nextMatchInfo && (
+        <section
+          className="home-hero home-hero-sub home-next-match-card"
+          aria-label="Prossimo incontro"
+        >
+          <div className="home-hero-content w-100">
+            <div className="home-hero-badge-row">
+              <span
+                className="home-hero-pill"
+                style={{
+                  color: 'var(--color-primary-600)',
+                  backgroundColor: 'var(--color-primary-light)',
+                }}
+              >
+                <i className="bi bi-calendar-event-fill"></i>
+                <span>Prossimo incontro</span>
+              </span>
+              <span className="home-hero-region">
+                <i className="bi bi-flag"></i>
+                Giornata {nextMatchInfo.giornata} · {nextMatchInfo.fase === 'andata' ? 'Andata' : 'Ritorno'}
+              </span>
+              {(nextMatchInfo.match.data || nextMatchInfo.match.ora) && (
+                <span className="home-hero-region">
+                  <i className="bi bi-clock"></i>
+                  {nextMatchInfo.match.data}
+                  {nextMatchInfo.match.ora ? ` · ore ${nextMatchInfo.match.ora}` : ''}
+                </span>
+              )}
+            </div>
+
+            <div className="home-next-match-teams">
+              <button
+                type="button"
+                className={`home-next-match-team${myTeamNameNorm &&
+                    nextMatchInfo.match.squadraCasa.trim().toLowerCase() === myTeamNameNorm
+                    ? ' is-my-team'
+                    : ''
+                  }`}
+                onClick={() => onSelectTeam?.(nextMatchInfo.match.squadraCasa)}
+                title={`Scheda ${nextMatchInfo.match.squadraCasa}`}
+              >
+                <TeamLogo teamName={nextMatchInfo.match.squadraCasa} size={28} />
+                <span className="home-next-match-team-name">{nextMatchInfo.match.squadraCasa}</span>
+              </button>
+
+              <span className="home-next-match-vs">VS</span>
+
+              <button
+                type="button"
+                className={`home-next-match-team${myTeamNameNorm &&
+                    nextMatchInfo.match.squadraOspite.trim().toLowerCase() === myTeamNameNorm
+                    ? ' is-my-team'
+                    : ''
+                  }`}
+                onClick={() => onSelectTeam?.(nextMatchInfo.match.squadraOspite)}
+                title={`Scheda ${nextMatchInfo.match.squadraOspite}`}
+              >
+                <TeamLogo teamName={nextMatchInfo.match.squadraOspite} size={28} />
+                <span className="home-next-match-team-name">{nextMatchInfo.match.squadraOspite}</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="home-hero-actions">
+            <button
+              type="button"
+              className="home-section-btn"
+              onClick={() => setSelectedNextMatchPreview(nextMatchInfo.match)}
+              title="Apri anteprima incontro e probabili formazioni"
+            >
+              <i className="bi bi-stars"></i>
+              <span>Anteprima</span>
+            </button>
+          </div>
+        </section>
+      )}
       {onOpenMySociety && (
         <section
           className="home-hero home-hero-sub"
@@ -1095,47 +1258,52 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 </div>
               </div>
 
-              {sortedHomeClassifica.map((sq) => (
-                <div
-                  key={sq.squadraId}
-                  className="grid-data-row"
-                  style={{ cursor: onSelectTeam ? 'pointer' : 'default' }}
-                  onClick={() => onSelectTeam?.(sq.nome, sq.squadraId)}
-                  title={`Visualizza scheda squadra ${sq.nome}`}
-                >
-                  <div className="grid-cell text-center">
-                    {renderHomePosBadge(sq.posizione)}
-                  </div>
-                  <div className="grid-cell text-left" style={{ paddingLeft: '8px', overflow: 'hidden' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden', width: '100%', minWidth: 0 }}>
-                      <div className="standings-team-photo-wrapper">
-                        <TeamLogo
-                          teamName={sq.nome}
-                          logoUrl={sq.logoUrl}
-                          className="standings-team-logo"
-                        />
-                      </div>
-                      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
-                        <MarqueeText
-                          text={sq.nome}
-                          style={{
-                            fontWeight: '600',
-                            color: 'var(--text-dark)',
-                          }}
-                        />
+              {sortedHomeClassifica.map((sq) => {
+                const isMyTeam = Boolean(
+                  myTeamNameNorm && sq.nome.trim().toLowerCase() === myTeamNameNorm
+                );
+                return (
+                  <div
+                    key={sq.squadraId}
+                    className={`grid-data-row${isMyTeam ? ' is-my-team' : ''}`}
+                    style={{ cursor: onSelectTeam ? 'pointer' : 'default' }}
+                    onClick={() => onSelectTeam?.(sq.nome, sq.squadraId)}
+                    title={`Visualizza scheda squadra ${sq.nome}`}
+                  >
+                    <div className="grid-cell text-center">
+                      {renderHomePosBadge(sq.posizione)}
+                    </div>
+                    <div className="grid-cell text-left" style={{ paddingLeft: '8px', overflow: 'hidden' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden', width: '100%', minWidth: 0 }}>
+                        <div className="standings-team-photo-wrapper">
+                          <TeamLogo
+                            teamName={sq.nome}
+                            logoUrl={sq.logoUrl}
+                            className="standings-team-logo"
+                          />
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+                          <MarqueeText
+                            text={sq.nome}
+                            style={{
+                              fontWeight: isMyTeam ? '700' : '600',
+                              color: isMyTeam ? 'var(--color-primary-600)' : 'var(--text-dark)',
+                            }}
+                          />
+                        </div>
                       </div>
                     </div>
+                    <div className="grid-cell text-center" style={{ color: 'var(--text-muted)', fontWeight: '600' }}>
+                      {sq.incontriDisputati}
+                    </div>
+                    <div className="grid-cell text-center">
+                      <span className="badge-points-official">
+                        {sq.punti} pt
+                      </span>
+                    </div>
                   </div>
-                  <div className="grid-cell text-center" style={{ color: 'var(--text-muted)', fontWeight: '600' }}>
-                    {sq.incontriDisputati}
-                  </div>
-                  <div className="grid-cell text-center">
-                    <span className="badge-points-official">
-                      {sq.punti} pt
-                    </span>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -2011,6 +2179,22 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               setH2hPlayers(null);
               setIsH2hPickerOpen(true);
             }}
+          />
+        )}
+
+        {/* Anteprima Prossimo Incontro */}
+        {selectedNextMatchPreview && (
+          <TeamMatchPreviewModal
+            isOpen={Boolean(selectedNextMatchPreview)}
+            match={selectedNextMatchPreview}
+            camId={currentCamId ?? undefined}
+            annoId={annoId}
+            championshipName={activeChampionship?.nome}
+            calendario={dashboardData?.calendario || []}
+            classifica={dashboardData?.classifica || []}
+            onClose={() => setSelectedNextMatchPreview(null)}
+            onOpenSquadraModal={(teamName) => onSelectTeam?.(teamName)}
+            onOpenAtletaModal={onOpenAtletaModal}
           />
         )}
       </Suspense>

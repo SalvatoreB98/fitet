@@ -7,11 +7,24 @@
   width: 95%;
   max-height: 92vh;
   background: var(--bg-card, #ffffff);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 .tmp-header-icon {
   background: rgba(99, 102, 241, 0.14);
   color: #4f46e5;
+}
+
+.tmp-modal-card .h2h-modal-header {
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-card);
 }
 
 [data-theme="dark"] .tmp-header-icon {
@@ -38,7 +51,9 @@
 .tmp-modal-body {
   padding: 16px;
   overflow-y: auto;
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
   flex-direction: column;
   gap: 14px;
 }

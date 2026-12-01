@@ -1446,3 +1446,88 @@
   margin: 0 0 28px 0;
   border: 1px solid var(--bg-th);
 }
+
+.home-official-standings .grid-data-row.is-my-team {
+  background: var(--color-primary-light) !important;
+  box-shadow: inset 3px 0 0 var(--color-primary-600);
+}
+
+[data-theme="dark"] .home-official-standings .grid-data-row.is-my-team {
+  background: var(--color-primary-light) !important;
+  box-shadow: inset 3px 0 0 var(--color-info-text);
+}
+
+/* Prossimo incontro in Home */
+.home-next-match-teams {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+  text-align: center;
+}
+
+.home-next-match-team {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  color: var(--text-dark);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.16s ease, transform 0.16s ease;
+  max-width: 100%;
+  text-align: center;
+  justify-content: center;
+}
+
+.home-next-match-team:hover {
+  border-color: var(--color-primary-600);
+  transform: translateY(-1px);
+}
+
+.home-next-match-team.is-my-team {
+  background: var(--color-primary-light);
+  border-color: var(--color-primary-600);
+  color: var(--color-primary-700);
+  font-weight: 700;
+}
+
+[data-theme="dark"] .home-next-match-team.is-my-team {
+  color: var(--text-dark);
+  border-color: var(--color-info-border);
+}
+
+.home-next-match-team-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-next-match-vs {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: var(--text-muted);
+}
+
+@media (max-width: 640px) {
+  .home-next-match-card {
+    flex-direction: column;
+    align-items: stretch !important;
+  }
+
+  .home-next-match-teams {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .home-next-match-vs {
+    align-self: center;
+  }
+}

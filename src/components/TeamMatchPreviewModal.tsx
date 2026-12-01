@@ -674,7 +674,7 @@ export const TeamMatchPreviewModal: React.FC<TeamMatchPreviewModalProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header stile HeadToHeadModal */}
-        <div className="h2h-modal-header">
+        <div className="modal-header-simple h2h-modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
             <span className="h2h-header-icon tmp-header-icon" aria-hidden="true">
               <Sparkles style={{ width: '16px', height: '16px' }} />
