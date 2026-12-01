@@ -1338,6 +1338,10 @@ body.modal-open {
   z-index: 1050;
 }
 
+.modal-societa-backdrop {
+  z-index: 1150;
+}
+
 .modal-athlete-backdrop {
   z-index: 1200;
   background: rgba(8, 18, 36, 0.78);
