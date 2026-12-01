@@ -138,12 +138,13 @@ export const Header: React.FC<HeaderProps> = ({
         await unsubscribeFromPush();
         setPushStatus((prev) => ({ ...prev, subscribed: false }));
         setPushFeedback('Notifiche disattivate');
+        window.dispatchEvent(new CustomEvent('fitet:push-status-changed', { detail: { subscribed: false } }));
       } else {
         const result = await subscribeToPush();
         setPushStatus((prev) => ({ ...prev, subscribed: true, permission: 'granted' }));
         setPushFeedback(result.welcomeSent ? 'Attivate! Notifica inviata.' : 'Notifiche attivate!');
+        window.dispatchEvent(new CustomEvent('fitet:push-status-changed', { detail: { subscribed: true } }));
       }
-      window.dispatchEvent(new CustomEvent('fitet:push-status-changed'));
     } catch (err: any) {
       setPushFeedback(err?.message || 'Operazione non riuscita');
     } finally {

@@ -1268,6 +1268,33 @@
 .home-push-section {
   background: linear-gradient(135deg, rgba(2, 132, 199, 0.07) 0%, rgba(16, 185, 129, 0.07) 100%);
   border: 1px solid rgba(2, 132, 199, 0.18);
+  max-height: 280px;
+  opacity: 1;
+  animation: homePushAppear 0.28s ease-out;
+  transition: opacity 0.35s ease, max-height 0.42s ease, padding 0.42s ease, margin 0.42s ease, border-width 0.35s ease;
+}
+
+@keyframes homePushAppear {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.home-push-section.is-collapsing {
+  opacity: 0;
+  max-height: 0;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  border-width: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none;
 }
 
 .home-push-feedback {
@@ -1450,6 +1477,7 @@
 .home-official-standings .grid-data-row.is-my-team {
   background: var(--color-primary-light) !important;
   box-shadow: inset 3px 0 0 var(--color-primary-600);
+  border: 1px solid var(--border-color);
 }
 
 [data-theme="dark"] .home-official-standings .grid-data-row.is-my-team {

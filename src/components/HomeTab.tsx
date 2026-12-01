@@ -428,6 +428,10 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     standalone: isStandaloneMode(),
   }));
   const [isPushLoading, setIsPushLoading] = useState(false);
+  const [pushStatusLoaded, setPushStatusLoaded] = useState(false);
+  const [isPushCollapsing, setIsPushCollapsing] = useState(false);
+  const [isPushDismissed, setIsPushDismissed] = useState(false);
+  const prevSubscribedRef = useRef<boolean | null>(null);
   const [pushFeedback, setPushFeedback] = useState<{
     type: 'success' | 'error' | 'info';
     text: string;
@@ -440,7 +444,15 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       // Precarica service worker e chiave VAPID senza chiedere permessi.
       await preparePushNotifications();
       const status = await getPushNotificationStatus();
-      if (active) setPushStatus(status);
+      if (!active) return;
+      setPushStatus(status);
+      setPushStatusLoaded(true);
+      if (prevSubscribedRef.current === null) {
+        prevSubscribedRef.current = status.subscribed;
+        if (status.subscribed) {
+          setIsPushDismissed(true);
+        }
+      }
     };
 
     refreshPushStatus();
@@ -462,17 +474,49 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       }
     };
 
+    const handlePushSyncEvent = (event: Event) => {
+      const detail = (event as CustomEvent<{ subscribed?: boolean }>).detail;
+      if (typeof detail?.subscribed === 'boolean') {
+        setPushStatus((prev) => ({ ...prev, subscribed: detail.subscribed! }));
+        setPushStatusLoaded(true);
+      }
+      refreshPushStatus();
+    };
+
     displayModeQuery?.addEventListener?.('change', handleDisplayModeChange);
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('fitet:push-status-changed', refreshPushStatus);
+    window.addEventListener('fitet:push-status-changed', handlePushSyncEvent);
 
     return () => {
       active = false;
       displayModeQuery?.removeEventListener?.('change', handleDisplayModeChange);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('fitet:push-status-changed', refreshPushStatus);
+      window.removeEventListener('fitet:push-status-changed', handlePushSyncEvent);
     };
   }, []);
+
+  useEffect(() => {
+    if (!pushStatusLoaded) return;
+    if (pushStatus.subscribed) {
+      if (!isPushDismissed) {
+        let collapseTimer: number | undefined;
+        const delayTimer = window.setTimeout(() => {
+          setIsPushCollapsing(true);
+          collapseTimer = window.setTimeout(() => {
+            setIsPushDismissed(true);
+            setIsPushCollapsing(false);
+          }, 460);
+        }, 5000);
+        return () => {
+          window.clearTimeout(delayTimer);
+          if (collapseTimer !== undefined) window.clearTimeout(collapseTimer);
+        };
+      }
+    } else {
+      setIsPushCollapsing(false);
+      setIsPushDismissed(false);
+    }
+  }, [pushStatus.subscribed, pushStatusLoaded, isPushDismissed]);
 
   const handleTogglePush = async () => {
     if (isPushLoading) return;
@@ -699,8 +743,9 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   // Su Android il toggle è disponibile anche nel browser, senza installazione.
   // Su iOS e sulle altre piattaforme resta visibile solo nella PWA installata.
   const canShowPushSection =
-    pushStatus.standalone ||
-    (canEnablePushInBrowser() && pushStatus.supported);
+    pushStatusLoaded &&
+    (!isPushDismissed || isPushCollapsing) &&
+    (pushStatus.standalone || (canEnablePushInBrowser() && pushStatus.supported));
 
   // Campionati filtrati per la pagina regionale attiva (/regioni/:slug)
   const regionalPageChampionships = useMemo(() => {
@@ -1089,16 +1134,6 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         >
           <div className="home-hero-content w-100">
             <div className="home-hero-badge-row">
-              <span
-                className="home-hero-pill"
-                style={{
-                  color: 'var(--color-primary-600)',
-                  backgroundColor: 'var(--color-primary-light)',
-                }}
-              >
-                <i className="bi bi-calendar-event-fill"></i>
-                <span>Prossimo incontro</span>
-              </span>
               <span className="home-hero-region">
                 <i className="bi bi-flag"></i>
                 Giornata {nextMatchInfo.giornata} · {nextMatchInfo.fase === 'andata' ? 'Andata' : 'Ritorno'}
@@ -1413,7 +1448,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
       {canShowPushSection && (
         <section
-          className="home-hero home-hero-sub home-push-section"
+          className={`home-hero home-hero-sub home-push-section${isPushCollapsing ? ' is-collapsing' : ''}`}
           aria-label="Notifiche push"
           style={{
             display: 'flex',
