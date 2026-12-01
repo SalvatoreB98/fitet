@@ -1420,6 +1420,7 @@ export const App: React.FC = () => {
             dashboardData={data}
             onOpenMySociety={stableOpenMySociety}
             onOpenSociety={stableOpenSocietyByName}
+            onSelectTeam={stableOpenSquadra}
             mySocietyInfo={mySocietyInfo}
           />
         </div>

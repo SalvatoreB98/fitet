@@ -1,4 +1,6 @@
 import React, { useMemo, useEffect, useRef, useState, lazy, Suspense } from 'react';
+import './ClassificaTab.css';
+import './StatisticheTab.css';
 import { ChampionshipItem, DashboardData, MatchVideoInfo, SocietaInfo } from '../types/fitet';
 import { LazyYouTubeThumb } from './LazyYouTubeThumb';
 import { TeamLogo } from './TeamLogo';
@@ -82,6 +84,7 @@ interface HomeTabProps {
   onSelectRegionPage?: (region: string | null) => void;
   onOpenMySociety?: () => void;
   onOpenSociety?: (societyName?: string) => void;
+  onSelectTeam?: (teamName: string, squadraId?: string) => void;
   mySocietyInfo?: SocietaInfo | null;
 }
 
@@ -101,12 +104,94 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   onOpenChampionshipModal,
   onOpenInstallAppModal,
   onOpenAtletaModal,
+  dashboardData,
   activeRegionPage = null,
   onSelectRegionPage,
   onOpenMySociety,
   onOpenSociety,
+  onSelectTeam,
   mySocietyInfo,
 }) => {
+  const [homeSortField, setHomeSortField] = useState<'pos' | 'nome' | 'g' | 'punti'>('pos');
+  const [homeSortAsc, setHomeSortAsc] = useState<boolean>(true);
+
+  const handleHomeStandingsSort = (field: 'pos' | 'nome' | 'g' | 'punti') => {
+    if (homeSortField === field) {
+      setHomeSortAsc((prev) => !prev);
+    } else {
+      setHomeSortField(field);
+      setHomeSortAsc(field === 'pos' || field === 'nome');
+    }
+  };
+
+  const sortedHomeClassifica = useMemo(() => {
+    const list = dashboardData?.classifica || [];
+    return [...list].sort((a, b) => {
+      let valA: number | string = a.posizione;
+      let valB: number | string = b.posizione;
+      if (homeSortField === 'nome') {
+        valA = a.nome.toLowerCase();
+        valB = b.nome.toLowerCase();
+      } else if (homeSortField === 'g') {
+        valA = a.incontriDisputati;
+        valB = b.incontriDisputati;
+      } else if (homeSortField === 'punti') {
+        valA = a.punti;
+        valB = b.punti;
+      }
+      if (valA !== valB) {
+        return homeSortAsc ? (valA > valB ? 1 : -1) : (valB > valA ? 1 : -1);
+      }
+      return a.posizione - b.posizione;
+    });
+  }, [dashboardData?.classifica, homeSortField, homeSortAsc]);
+
+  const renderHomeSortIndicator = (field: string) => {
+    if (field !== homeSortField) {
+      return (
+        <i
+          className="bi bi-arrow-down-up"
+          style={{ marginLeft: '4px', opacity: 0.35, fontSize: '10px' }}
+          title="Clicca per ordinare"
+        />
+      );
+    }
+    return (
+      <i
+        className={homeSortAsc ? 'bi bi-caret-up-fill' : 'bi bi-caret-down-fill'}
+        style={{
+          marginLeft: '4px',
+          color: 'var(--color-primary-600)',
+          fontSize: '11px',
+        }}
+      />
+    );
+  };
+
+  const renderHomePosBadge = (pos: number) => {
+    if (pos === 1) {
+      return (
+        <span className="pos-badge-podium pos-badge-gold" title="1° Posto (Promozione Diretta)">
+          <i className="bi bi-trophy-fill"></i>
+        </span>
+      );
+    }
+    if (pos === 2) {
+      return (
+        <span className="pos-badge-podium pos-badge-silver" title="2° Posto (Playoff Promozione)">
+          <i className="bi bi-award-fill"></i>
+        </span>
+      );
+    }
+    if (pos === 3) {
+      return (
+        <span className="pos-badge-podium pos-badge-bronze" title="3° Posto (Playoff Promozione)">
+          <i className="bi bi-award-fill"></i>
+        </span>
+      );
+    }
+    return <span className="pos-num-plain">{pos}</span>;
+  };
   const {
     favorites: favoriteAthletes,
     favoritesCount: athletesCount,
@@ -959,6 +1044,103 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             </button>
           </div>
         </section>
+      )}
+      {sortedHomeClassifica.length > 0 && (
+        <div className="ranking-card-block primary-official home-official-standings">
+          <div className="ranking-section-header official-header">
+            <div className="official-title-group">
+              <span className="official-crown">
+                <i className="bi bi-trophy-fill text-warning"></i>
+              </span>
+              <div>
+                <div className="official-main-title">Classifica Ufficiale</div>
+              </div>
+            </div>
+            <div className="official-badge-group">
+              <span className="section-badge">{sortedHomeClassifica.length} squadre</span>
+            </div>
+          </div>
+
+          <div className="grid-table-container">
+            <div className="grid-table classifica-ufficiale-grid">
+              <div className="grid-header-row">
+                <div
+                  className="grid-th text-center"
+                  onClick={() => handleHomeStandingsSort('pos')}
+                  title="Ordina per Posizione"
+                >
+                  Pos {renderHomeSortIndicator('pos')}
+                </div>
+                <div
+                  className="grid-th text-left"
+                  style={{ paddingLeft: '8px' }}
+                  onClick={() => handleHomeStandingsSort('nome')}
+                  title="Ordina per Squadra"
+                >
+                  Squadra {renderHomeSortIndicator('nome')}
+                </div>
+                <div
+                  className="grid-th text-center"
+                  title="Incontri disputati"
+                  onClick={() => handleHomeStandingsSort('g')}
+                >
+                  G {renderHomeSortIndicator('g')}
+                </div>
+                <div
+                  className="grid-th text-center"
+                  title="Punti Classifica Ufficiali"
+                  onClick={() => handleHomeStandingsSort('punti')}
+                >
+                  Punti {renderHomeSortIndicator('punti')}
+                </div>
+              </div>
+
+              {sortedHomeClassifica.map((sq) => (
+                <div
+                  key={sq.squadraId}
+                  className="grid-data-row"
+                  style={{ cursor: onSelectTeam ? 'pointer' : 'default' }}
+                  onClick={() => onSelectTeam?.(sq.nome, sq.squadraId)}
+                  title={`Visualizza scheda squadra ${sq.nome}`}
+                >
+                  <div className="grid-cell text-center">
+                    {renderHomePosBadge(sq.posizione)}
+                  </div>
+                  <div className="grid-cell text-left" style={{ paddingLeft: '8px', overflow: 'hidden' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflow: 'hidden', width: '100%', minWidth: 0 }}>
+                      <div className="standings-team-photo-wrapper">
+                        <TeamLogo
+                          teamName={sq.nome}
+                          logoUrl={sq.logoUrl}
+                          className="standings-team-logo"
+                        />
+                      </div>
+                      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden' }}>
+                        <MarqueeText
+                          text={sq.nome}
+                          style={{
+                            fontWeight: '600',
+                            color: 'var(--text-dark)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid-cell text-center" style={{ color: 'var(--text-muted)', fontWeight: '600' }}>
+                    {sq.incontriDisputati}
+                  </div>
+                  <div className="grid-cell text-center">
+                    <span className="badge-points-official">
+                      {sq.punti} pt
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="official-card-footer" />
+        </div>
       )}
       <section
         className="home-hero home-hero-sub"

@@ -3405,7 +3405,6 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                               <tr>
                                 <th>Gara</th>
                                 <th>Stato</th>
-                                <th></th>
                               </tr>
                             </thead>
                             <tbody>
@@ -3415,15 +3414,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                                   <td>
                                     <span className="miei-wl-badge is-upcoming">{g.statusLabel}</span>
                                   </td>
-                                  <td className="text-right">
-                                    <button
-                                      type="button"
-                                      className="btn btn-sm btn-outline-primary"
-                                      onClick={() => goToTorneo(item, g.garaNome, 'iscritti')}
-                                    >
-                                      Iscritti
-                                    </button>
-                                  </td>
+
                                 </tr>
                               ))}
                             </tbody>

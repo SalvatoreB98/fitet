@@ -178,7 +178,7 @@
 }
 
 [data-theme="dark"] .home-hero {
-  background: rgba(255, 255, 255, 0.035);
+  background: var(--bg-th)
 }
 
 .home-hero-content {
@@ -1435,4 +1435,14 @@
 
 [data-theme="dark"] .home-video-thumb-box {
   border-color: rgba(255, 255, 255, 0.12);
+}
+
+/* Classifica Ufficiale in Home: stesso layout di ClassificaTab ma senza bordo e box-shadow primary-official */
+.ranking-card-block.primary-official.home-official-standings,
+[data-theme="dark"] .ranking-card-block.primary-official.home-official-standings {
+  border: none;
+  box-shadow: none;
+  border-radius: 16px;
+  margin: 0 0 28px 0;
+  border: 1px solid var(--bg-th);
 }

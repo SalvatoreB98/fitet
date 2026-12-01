@@ -19,7 +19,6 @@
 /* Filter bar */
 .tornei-controls {
   margin-bottom: 16px;
-  border: 1px solid var(--border-color);
   border-radius: 10px;
 }
 
@@ -81,8 +80,7 @@
   align-items: center;
   padding: 3px 9px;
   border-radius: 999px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-card);
+  background: var(--bg-th);
   color: var(--text-muted);
   font-size: 0.72rem;
   font-weight: 700;
@@ -148,7 +146,7 @@
   gap: 4px;
   flex-shrink: 0;
   border: 1px solid var(--color-info-border);
-  background: var(--bg-card);
+  background: var(--bg-th);
   color: var(--color-info-text);
   border-radius: 999px;
   padding: 3px 9px;
@@ -327,8 +325,7 @@
    ========================================================================== */
 
 .tornei-detail {
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
+  background: var(--bg-th);
   border-radius: 12px;
   box-shadow: var(--shadow-container);
   overflow: hidden;
@@ -396,7 +393,6 @@
   background: var(--bg-th);
   padding: 2px;
   border-radius: 8px;
-  border: 1px solid var(--border-color);
 }
 
 .pill-switcher-btn {
@@ -487,9 +483,8 @@
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
-  border: 1px solid var(--border-color);
   border-radius: 6px;
-  background: var(--bg-card);
+  background: var(--bg-th);
   color: var(--text-main);
   font-size: 0.76rem;
   font-weight: 600;
@@ -691,7 +686,6 @@
   display: inline-flex;
   gap: 3px;
   padding: 3px;
-  border: 1px solid var(--border-color);
   border-radius: 8px;
   background: var(--bg-controls);
 }
@@ -715,7 +709,7 @@
 }
 
 .tornei-segmented-btn.is-active {
-  background: var(--bg-card);
+  background: var(--bg-th);
   color: var(--text-dark);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
 }
@@ -739,7 +733,7 @@
   padding: 6px 9px;
   border: 1px solid var(--border-input, var(--border-color));
   border-radius: 6px;
-  background: var(--bg-card);
+  background: var(--bg-th);
   color: var(--text-main);
   font-family: var(--font-sans);
   font-size: 0.78rem;
@@ -762,7 +756,7 @@
   padding: 6px 10px;
   border: 1px solid var(--border-input, var(--border-color));
   border-radius: 7px;
-  background: var(--bg-card);
+  background: var(--bg-th);
 }
 
 .tornei-search:focus-within {
@@ -956,9 +950,8 @@
   gap: 6px;
   padding: 40px 20px;
   text-align: center;
-  border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: var(--bg-card);
+  background: var(--bg-th);
 }
 
 .tornei-empty-icon,
@@ -1050,7 +1043,6 @@
   border-radius: 4px;
   background: var(--bg-th);
   color: var(--text-muted);
-  border: 1px solid var(--border-color);
 }
 
 .torneo-iscritto-status {
@@ -1270,8 +1262,7 @@
   padding: 12px 14px;
   margin-bottom: 12px;
   border-radius: 10px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-card);
+  background: var(--bg-th);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
 }
 
@@ -1324,7 +1315,6 @@
   font-size: 0.74rem;
   font-weight: 600;
   border-radius: 6px;
-  border: 1px solid var(--border-color);
   background: var(--bg-controls);
   color: var(--text-muted);
   cursor: pointer;
@@ -1348,7 +1338,6 @@
   margin-bottom: 12px;
   border-radius: 8px;
   background: var(--bg-th, #f8fafc);
-  border: 1px solid var(--border-color);
   font-size: 0.76rem;
   color: var(--text-muted);
 }
@@ -1365,8 +1354,7 @@
   gap: 4px;
   padding: 2px 8px;
   border-radius: 6px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
+  background: var(--bg-th);
   font-weight: 700;
   color: var(--text-main);
   font-size: 0.72rem;
@@ -1379,8 +1367,7 @@
 }
 
 .miei-torneo-card {
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
+  background: var(--bg-th);
   border-radius: 10px;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
   overflow: hidden;
@@ -1566,9 +1553,8 @@
 
 .miei-matches-table-wrap {
   margin-top: 6px;
-  border: 1px solid var(--border-color);
   border-radius: 8px;
-  background: var(--bg-card);
+  background: var(--bg-th);
   overflow-x: auto;
 }
 
@@ -1655,8 +1641,7 @@
 .miei-picker-card {
   padding: 24px 20px;
   text-align: center;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
+  background: var(--bg-th);
   border-radius: 12px;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.05);
 }
@@ -1695,8 +1680,7 @@
   right: 0;
   z-index: 20;
   margin-top: 4px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
+  background: var(--bg-th);
   border-radius: 8px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   max-height: 220px;
@@ -1756,8 +1740,7 @@
   max-height: 90vh;
   max-height: 90dvh;
   padding: 0;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
+  background: var(--bg-th);
   border-radius: 14px;
   box-shadow: 0 20px 45px -10px rgba(10, 25, 47, 0.4);
   overflow-y: auto;
@@ -1803,6 +1786,7 @@
 }
 
 .tornei-modal-close {
+  all: unset;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1811,13 +1795,14 @@
   min-width: 28px;
   min-height: 28px;
   border-radius: 6px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-card);
+  background: var(--bg-th);
   color: var(--text-muted);
   font-size: 12px;
   cursor: pointer;
   transition: all 0.15s ease;
   padding: 0;
+  border: var(--border-color);
+
 }
 
 .tornei-modal-close:hover {
@@ -1844,13 +1829,13 @@
 }
 
 .tornei-sort-pill {
+  all: unset;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 5px 10px;
   border-radius: 8px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-card);
+  background: var(--bg-th);
   color: var(--text-muted);
   font-size: 0.76rem;
   font-weight: 600;
@@ -1993,7 +1978,6 @@
   gap: 5px;
   padding: 4px 9px;
   border-radius: 6px;
-  border: 1px solid var(--border-color);
   background: var(--bg-th);
   font-size: 0.74rem;
   color: var(--text-muted);
@@ -2016,9 +2000,8 @@
 }
 
 .sim-group-box {
-  border: 1px solid var(--border-color);
   border-radius: 8px;
-  background: var(--bg-card);
+  background: var(--bg-th);
   overflow: hidden;
 }
 

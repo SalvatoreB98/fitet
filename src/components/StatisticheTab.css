@@ -91,8 +91,9 @@
 }
 
 [data-theme="dark"] .ranking-section-header.official-header {
-  background: #0b1526;
+  background: var(--bg-th);
   border-bottom: 2px solid #f59e0b;
+  border: 1px solid var(--bg-th);
 }
 
 .official-title-group {
