@@ -144,10 +144,12 @@ function resolveUpstreamTtlMs(url: string): number {
     normalized.includes('testa_tornei') ||
     normalized.includes('elenco_tornei') ||
     normalized.includes('elenco_gare') ||
-    normalized.includes('iscrizioni.php') ||
-    normalized.includes('iscrizioni_gara')
+    normalized.includes('iscrizioni.php')
   ) {
     return 30 * MINUTE_MS;
+  }
+  if (normalized.includes('iscrizioni_gara')) {
+    return 5 * MINUTE_MS;
   }
   if (
     normalized.includes('gestione_gare') ||
@@ -234,9 +236,10 @@ async function setSupabaseCachedHtml(cacheKey: string, html: string, ttlMs: numb
 async function withUpstreamCache(
   cacheKey: string,
   url: string,
-  loader: () => Promise<string>
+  loader: () => Promise<string>,
+  forceBypass = false
 ): Promise<string> {
-  const bypassed = isCacheBypassed();
+  const bypassed = forceBypass || isCacheBypassed();
   const useSupabaseCache = shouldPersistInSupabase(url);
 
   if (!bypassed) {
@@ -314,17 +317,18 @@ export class FitetClient {
     customReferer?: string,
     bypassCache = false
   ): Promise<string> {
-    if (bypassCache) {
-      return this.requestHtml(url, isAjax, customReferer);
-    }
-
     const cacheKey = buildUpstreamCacheKey(
       'html',
       url,
       isAjax ? `ajax:${customReferer || 'default'}` : 'page'
     );
 
-    return withUpstreamCache(cacheKey, url, () => this.requestHtml(url, isAjax, customReferer));
+    return withUpstreamCache(
+      cacheKey,
+      url,
+      () => this.requestHtml(url, isAjax, customReferer),
+      bypassCache
+    );
   }
 
   private static async executeUpstreamRequest(

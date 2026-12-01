@@ -266,8 +266,11 @@ function resolveUpstreamTtlMs(url) {
   if (normalized.includes("ajax.php") || normalized.includes("scelta_atleta")) {
     return 10 * MINUTE_MS;
   }
-  if (normalized.includes("testa_tornei") || normalized.includes("elenco_tornei") || normalized.includes("elenco_gare") || normalized.includes("iscrizioni.php") || normalized.includes("iscrizioni_gara")) {
+  if (normalized.includes("testa_tornei") || normalized.includes("elenco_tornei") || normalized.includes("elenco_gare") || normalized.includes("iscrizioni.php")) {
     return 30 * MINUTE_MS;
+  }
+  if (normalized.includes("iscrizioni_gara")) {
+    return 5 * MINUTE_MS;
   }
   if (normalized.includes("gestione_gare") || normalized.includes("risultati.php") || normalized.includes("risultati_tabellone")) {
     return 15 * MINUTE_MS;
@@ -321,8 +324,8 @@ async function setSupabaseCachedHtml(cacheKey, html, ttlMs) {
   } catch {
   }
 }
-async function withUpstreamCache(cacheKey, url, loader) {
-  const bypassed = isCacheBypassed();
+async function withUpstreamCache(cacheKey, url, loader, forceBypass = false) {
+  const bypassed = forceBypass || isCacheBypassed();
   const useSupabaseCache = shouldPersistInSupabase(url);
   if (!bypassed) {
     const cached = cacheService.get(cacheKey, { skipMemory: true });
@@ -387,15 +390,17 @@ var FitetClient = class {
    * Fetches raw ISO-8859-1 HTML content from a FITeT endpoint and decodes it safely
    */
   static async fetchHtml(url, isAjax = false, customReferer, bypassCache = false) {
-    if (bypassCache) {
-      return this.requestHtml(url, isAjax, customReferer);
-    }
     const cacheKey = buildUpstreamCacheKey(
       "html",
       url,
       isAjax ? `ajax:${customReferer || "default"}` : "page"
     );
-    return withUpstreamCache(cacheKey, url, () => this.requestHtml(url, isAjax, customReferer));
+    return withUpstreamCache(
+      cacheKey,
+      url,
+      () => this.requestHtml(url, isAjax, customReferer),
+      bypassCache
+    );
   }
   static async executeUpstreamRequest(url, init) {
     const maxAttempts = 2;
@@ -12249,15 +12254,18 @@ app.get("/api/tornei/gara", async (req, res) => {
         turniTabellone: [],
         partiteTabellone: []
       };
-      cacheService.set(cacheKey, payload2, 15 * 60 * 1e3);
+      cacheService.set(cacheKey, payload2, 5 * 60 * 1e3);
       return res.json(payload2);
     }
     const gestioneUrl = isDoppio ? `${baseUrl}/gestione_gare_doppio.php?ANNO=${anno}&GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}` : `${baseUrl}/gestione_gare_n.php?ANNO=${anno}&GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}&TAB=0`;
-    const gestioneHtml = await FitetClient.fetchHtml(gestioneUrl).catch(() => "");
+    const gestioneHtml = await FitetClient.fetchHtml(gestioneUrl, false, void 0, forceRefresh).catch(() => "");
     const meta = parseGestioneGara(gestioneHtml, mapping);
     if (meta.gironiRanges.length === 0 && meta.turniTabellone.length === 0) {
       const iscrHtml = await FitetClient.fetchHtml(
-        `${baseUrl}/iscrizioni_gara.php?GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`
+        `${baseUrl}/iscrizioni_gara.php?GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`,
+        false,
+        void 0,
+        forceRefresh
       ).catch(() => "");
       const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
       if (parsedIscr.iscritti.length > 0) {

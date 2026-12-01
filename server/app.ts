@@ -1242,7 +1242,7 @@ app.get('/api/tornei/gara', async (req, res) => {
                 turniTabellone: [],
                 partiteTabellone: [],
             };
-            cacheService.set(cacheKey, payload, 15 * 60 * 1000);
+            cacheService.set(cacheKey, payload, 5 * 60 * 1000);
             return res.json(payload);
         }
 
@@ -1251,13 +1251,16 @@ app.get('/api/tornei/gara', async (req, res) => {
             ? `${baseUrl}/gestione_gare_doppio.php?ANNO=${anno}&GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`
             : `${baseUrl}/gestione_gare_n.php?ANNO=${anno}&GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}&TAB=0`;
 
-        const gestioneHtml = await FitetClient.fetchHtml(gestioneUrl).catch(() => '');
+        const gestioneHtml = await FitetClient.fetchHtml(gestioneUrl, false, undefined, forceRefresh).catch(() => '');
         const meta = parseGestioneGara(gestioneHtml, mapping);
 
         // Se non ci sono ancora risultati giocati, fallback automatico alle iscrizioni!
         if (meta.gironiRanges.length === 0 && meta.turniTabellone.length === 0) {
             const iscrHtml = await FitetClient.fetchHtml(
-                `${baseUrl}/iscrizioni_gara.php?GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`
+                `${baseUrl}/iscrizioni_gara.php?GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`,
+                false,
+                undefined,
+                forceRefresh
             ).catch(() => '');
             const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
             if (parsedIscr.iscritti.length > 0) {
