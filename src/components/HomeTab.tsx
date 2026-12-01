@@ -464,11 +464,13 @@ export const HomeTab: React.FC<HomeTabProps> = ({
 
     displayModeQuery?.addEventListener?.('change', handleDisplayModeChange);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('fitet:push-status-changed', refreshPushStatus);
 
     return () => {
       active = false;
       displayModeQuery?.removeEventListener?.('change', handleDisplayModeChange);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('fitet:push-status-changed', refreshPushStatus);
     };
   }, []);
 
@@ -503,6 +505,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       });
     } finally {
       setIsPushLoading(false);
+      window.dispatchEvent(new CustomEvent('fitet:push-status-changed'));
       getPushNotificationStatus()
         .then((status) => setPushStatus(status))
         .catch(() => undefined);

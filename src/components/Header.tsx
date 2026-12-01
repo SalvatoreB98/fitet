@@ -5,6 +5,14 @@ import {
 } from '../utils/geolocation';
 import { useFavoriteAthletes } from '../utils/favorites';
 import type { SocietaInfo } from '../types/fitet';
+import {
+  getPushNotificationStatus,
+  preparePushNotifications,
+  subscribeToPush,
+  unsubscribeFromPush,
+  isStandaloneMode,
+  type PushNotificationStatus,
+} from '../services/pushNotifications';
 
 export type MainViewType = 'home' | 'campionato' | 'tornei' | 'classifiche';
 export type ChampionshipTabType = 'classifica' | 'calendario' | 'statistiche';
@@ -84,8 +92,67 @@ export const Header: React.FC<HeaderProps> = ({
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [userRegion, setUserRegionState] = useState<string>(getCachedUserRegion);
   const [societyLogoError, setSocietyLogoError] = useState(false);
+  const [pushStatus, setPushStatus] = useState<PushNotificationStatus>(() => ({
+    supported: false,
+    permission: 'default',
+    subscribed: false,
+    standalone: isStandaloneMode(),
+  }));
+  const [isPushLoading, setIsPushLoading] = useState(false);
+  const [pushFeedback, setPushFeedback] = useState<string | null>(null);
   const navRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    const refreshPush = async () => {
+      await preparePushNotifications();
+      const status = await getPushNotificationStatus();
+      if (active) setPushStatus(status);
+    };
+    refreshPush();
+    const handleSync = () => {
+      refreshPush();
+    };
+    window.addEventListener('fitet:push-status-changed', handleSync);
+    return () => {
+      active = false;
+      window.removeEventListener('fitet:push-status-changed', handleSync);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    setPushFeedback(null);
+    getPushNotificationStatus()
+      .then((status) => setPushStatus(status))
+      .catch(() => undefined);
+  }, [isMenuOpen]);
+
+  const handleTogglePushFromMenu = async () => {
+    if (isPushLoading || !pushStatus.supported || pushStatus.permission === 'denied') return;
+    setIsPushLoading(true);
+    setPushFeedback(null);
+    try {
+      if (pushStatus.subscribed) {
+        await unsubscribeFromPush();
+        setPushStatus((prev) => ({ ...prev, subscribed: false }));
+        setPushFeedback('Notifiche disattivate');
+      } else {
+        const result = await subscribeToPush();
+        setPushStatus((prev) => ({ ...prev, subscribed: true, permission: 'granted' }));
+        setPushFeedback(result.welcomeSent ? 'Attivate! Notifica inviata.' : 'Notifiche attivate!');
+      }
+      window.dispatchEvent(new CustomEvent('fitet:push-status-changed'));
+    } catch (err: any) {
+      setPushFeedback(err?.message || 'Operazione non riuscita');
+    } finally {
+      setIsPushLoading(false);
+      getPushNotificationStatus()
+        .then((status) => setPushStatus(status))
+        .catch(() => undefined);
+    }
+  };
 
   useEffect(() => {
     setSocietyLogoError(false);
@@ -481,6 +548,69 @@ export const Header: React.FC<HeaderProps> = ({
                         <i className="bi bi-chevron-right burger-item-arrow"></i>
                       </button>
                     )}
+
+                    {/* 7b. Attiva / Disattiva Notifiche Push */}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="burger-menu-item"
+                      onClick={handleTogglePushFromMenu}
+                      disabled={isPushLoading || !pushStatus.supported || pushStatus.permission === 'denied'}
+                      aria-pressed={pushStatus.subscribed}
+                    >
+                      <div
+                        className="burger-item-icon-box"
+                        style={
+                          pushStatus.subscribed
+                            ? { background: 'var(--color-success-bg)', color: 'var(--color-success-text)' }
+                            : undefined
+                        }
+                      >
+                        <i className={pushStatus.subscribed ? 'bi bi-bell-fill' : 'bi bi-bell'}></i>
+                      </div>
+                      <div className="burger-item-content">
+                        <span className="burger-item-title">
+                          {isPushLoading
+                            ? 'Attendere...'
+                            : pushStatus.subscribed
+                              ? 'Notifiche attive'
+                              : pushStatus.permission === 'denied'
+                                ? 'Notifiche bloccate'
+                                : pushStatus.supported
+                                  ? 'Attiva notifiche'
+                                  : 'Notifiche non disponibili'}
+                        </span>
+                        <span className="burger-item-desc">
+                          {pushFeedback
+                            ? pushFeedback
+                            : pushStatus.permission === 'denied'
+                              ? 'Abilita dalle impostazioni del browser'
+                              : !pushStatus.supported
+                                ? 'Non supportate su questo browser'
+                                : pushStatus.subscribed
+                                  ? 'Avvisi attivi • Clicca per disattivare'
+                                  : 'Avvisi su match, classifica e tornei'}
+                        </span>
+                      </div>
+                      {isPushLoading ? (
+                        <span className="spinner-border spinner-border-sm text-primary" role="status" aria-hidden="true"></span>
+                      ) : pushStatus.subscribed ? (
+                        <span
+                          className="badge"
+                          style={{
+                            background: 'var(--color-success-bg)',
+                            color: 'var(--color-success-text)',
+                            border: '1px solid var(--color-success-border)',
+                            fontSize: '10px',
+                            fontWeight: 700,
+                          }}
+                        >
+                          ON
+                        </span>
+                      ) : (
+                        <i className="bi bi-chevron-right burger-item-arrow"></i>
+                      )}
+                    </button>
 
                     {/* 8. Toggle Dark / Light Mode */}
                     {onToggleTheme && (
