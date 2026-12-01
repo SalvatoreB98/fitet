@@ -1,9 +1,11 @@
 import React, { useRef, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   getCachedUserRegion,
   subscribeToUserRegion,
 } from '../utils/geolocation';
 import { useFavoriteAthletes } from '../utils/favorites';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import type { SocietaInfo } from '../types/fitet';
 import {
   getPushNotificationStatus,
@@ -90,6 +92,9 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const { favoritesCount } = useFavoriteAthletes();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 768px)').matches : false
+  );
   const [userRegion, setUserRegionState] = useState<string>(getCachedUserRegion);
   const [societyLogoError, setSocietyLogoError] = useState(false);
   const [pushStatus, setPushStatus] = useState<PushNotificationStatus>(() => ({
@@ -102,6 +107,18 @@ export const Header: React.FC<HeaderProps> = ({
   const [pushFeedback, setPushFeedback] = useState<string | null>(null);
   const navRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
+
+  useBodyScrollLock(isMenuOpen && isMobileViewport);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 768px)');
+    const onChange = () => setIsMobileViewport(mq.matches);
+    onChange();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -180,7 +197,12 @@ export const Header: React.FC<HeaderProps> = ({
   useEffect(() => {
     if (!isMenuOpen) return;
     const handleClickOutside = (e: MouseEvent | TouchEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        menuRef.current &&
+        !menuRef.current.contains(target) &&
+        !dropdownRef.current?.contains(target)
+      ) {
         setIsMenuOpen(false);
       }
     };
@@ -303,14 +325,19 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
 
             {/* Floating Dropdown & Backdrop */}
-            {isMenuOpen && (
-              <>
-                <div
-                  className="portal-burger-backdrop"
-                  onClick={() => setIsMenuOpen(false)}
-                  aria-hidden="true"
-                />
-                <div className="portal-burger-dropdown" role="menu">
+            {isMenuOpen && (() => {
+              const menuContent = (
+                <>
+                  <div
+                    className="portal-burger-backdrop"
+                    onClick={() => setIsMenuOpen(false)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    ref={dropdownRef}
+                    className={`portal-burger-dropdown${isMobileViewport ? ' is-mobile-fullscreen' : ''}`}
+                    role="menu"
+                  >
                   <div className="burger-menu-header">
                     <span className="burger-menu-title">Menu Rapido</span>
                     <button className="burger-menu-close" onClick={() => setIsMenuOpen(false)}><i className='bi bi-x-lg'></i></button>
@@ -688,7 +715,11 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
                 </div>
               </>
-            )}
+              );
+              return isMobileViewport && typeof document !== 'undefined'
+                ? createPortal(menuContent, document.body)
+                : menuContent;
+            })()}
           </div>
         </div>
 

@@ -3353,11 +3353,15 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                       </div>
                       <div className="miei-torneo-main">
                         <div className="miei-torneo-main-info">
-                          <h4 className="miei-torneo-title">{item.torneoName}</h4>
+                          <h4 className="miei-torneo-title" title={item.torneoName}>
+                            {item.torneoName.replace(/\s*20\d{2}\s*[\/-]\s*20\d{2}\s*/g, ' ').replace(/\s+/g, ' ').trim()}
+                          </h4>
                           <div className="miei-torneo-meta">
                             <span className="miei-torneo-place">
                               <i className="bi bi-geo-alt-fill text-primary"></i> {item.luogo}
-                              {item.regione && item.regione !== 'Nazionale' ? ` (${item.regione})` : ''}
+                              {item.regione && item.regione !== 'Nazionale' && !/\([A-Z]{2}\)/.test(item.luogo || '')
+                                ? ` (${item.regione})`
+                                : ''}
                             </span>
                           </div>
                         </div>
@@ -3376,22 +3380,21 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                           ) : (
                             <>
                               <i className="bi bi-diagram-3-fill" aria-hidden="true"></i>
-                              <span>Apri il torneo</span>
+                              <span>Apri torneo</span>
                             </>
                           )}
                         </button>
                       </div>
-                      <div className='text-right' onClick={() => toggleTorneoExpanded(item.key)}
-                      >
-                        <span className="miei-torneo-expand-hint" >
+                      <div className="text-right" onClick={() => toggleTorneoExpanded(item.key)}>
+                        <span className="miei-torneo-expand-hint">
                           <span>
                             {item.status === 'in_programma'
                               ? isExpanded
                                 ? 'Nascondi gare'
-                                : `Gare alla quale sei iscritto (${item.upcomingGare?.length || item.gare.length})`
+                                : `Gare iscritto (${item.upcomingGare?.length || item.gare.length})`
                               : isExpanded
                                 ? 'Nascondi partite'
-                                : `Anteprima ${item.partite.length} partite`}
+                                : `Partite (${item.partite.length})`}
                           </span>
                           <i className={`bi bi-chevron-${isExpanded ? 'up' : 'down'}`}></i>
                         </span>

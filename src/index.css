@@ -424,18 +424,6 @@ nav {
   transform: translateY(-6px) rotate(-45deg);
 }
 
-/* Semi-transparent Backdrop for Dismissal */
-.portal-burger-backdrop {
-  position: fixed;
-  top: 0;
-  inset: 0;
-  background: rgba(4, 9, 20, 0.38);
-  backdrop-filter: blur(2px);
-  -webkit-backdrop-filter: blur(2px);
-  z-index: 998;
-  animation: burgerFadeIn 0.2s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
 /* Floating Dropdown Card */
 .portal-burger-dropdown {
   position: absolute;
@@ -730,10 +718,46 @@ nav {
 }
 
 @media (max-width: 500px) {
-  .portal-burger-dropdown {
+  .portal-burger-dropdown:not(.is-mobile-fullscreen) {
     width: 285px;
     right: -2px;
   }
+}
+
+.portal-burger-dropdown.is-mobile-fullscreen {
+  position: fixed;
+  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100vw;
+  max-width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
+  z-index: 2000;
+  border-radius: 0;
+  border: none;
+  padding: max(14px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transform-origin: top center;
+}
+
+.portal-burger-dropdown.is-mobile-fullscreen .burger-menu-header {
+  flex-shrink: 0;
+  padding: 6px 6px 12px 6px;
+}
+
+.portal-burger-dropdown.is-mobile-fullscreen .burger-menu-items {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding-bottom: 16px;
 }
 
 /* ==========================================================================
