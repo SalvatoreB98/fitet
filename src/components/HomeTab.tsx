@@ -1151,9 +1151,9 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               <button
                 type="button"
                 className={`home-next-match-team${myTeamNameNorm &&
-                    nextMatchInfo.match.squadraCasa.trim().toLowerCase() === myTeamNameNorm
-                    ? ' is-my-team'
-                    : ''
+                  nextMatchInfo.match.squadraCasa.trim().toLowerCase() === myTeamNameNorm
+                  ? ' is-my-team'
+                  : ''
                   }`}
                 onClick={() => onSelectTeam?.(nextMatchInfo.match.squadraCasa)}
                 title={`Scheda ${nextMatchInfo.match.squadraCasa}`}
@@ -1167,9 +1167,9 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               <button
                 type="button"
                 className={`home-next-match-team${myTeamNameNorm &&
-                    nextMatchInfo.match.squadraOspite.trim().toLowerCase() === myTeamNameNorm
-                    ? ' is-my-team'
-                    : ''
+                  nextMatchInfo.match.squadraOspite.trim().toLowerCase() === myTeamNameNorm
+                  ? ' is-my-team'
+                  : ''
                   }`}
                 onClick={() => onSelectTeam?.(nextMatchInfo.match.squadraOspite)}
                 title={`Scheda ${nextMatchInfo.match.squadraOspite}`}
@@ -1348,6 +1348,104 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           <div className="official-card-footer" />
         </div>
       )}
+
+      {/* ───────────────────────────────────────────────────────────
+          SEZIONE 1: CAMPIONATI PREFERITI (mostrata solo se presenti)
+         ─────────────────────────────────────────────────────────── */}
+      {resolvedFavoriteChampionships.length > 0 && (
+        <section className="home-section" aria-labelledby="heading-fav-championships">
+          <div className="home-section-header">
+            <div className="home-section-title-wrap">
+              <h3 id="heading-fav-championships" className="home-section-title">
+                Campionati Preferiti
+                <span className="home-section-count">
+                  {champCount} {champCount === 1 ? 'salvato' : 'salvati'}
+                </span>
+              </h3>
+            </div>
+
+            <button
+              type="button"
+              className="home-section-btn"
+              onClick={onOpenChampionshipModal}
+              title="Aggiungi altri campionati"
+            >
+              <i className="bi bi-plus-lg"></i>
+              <span>Sfoglia Campionati</span>
+            </button>
+          </div>
+
+          <div className="home-cards-grid home-cards-grid--compact">
+            {resolvedFavoriteChampionships.map((champ) => {
+              const serieKey = getChampionshipSerieKey(champ);
+              const serieConfig = SERIE_CONFIGS[serieKey];
+              const isActive = currentCamId === champ.id;
+              const cleanTitle = cleanChampionshipCardName(champ.nome, champ.categoria);
+
+              return (
+                <div
+                  key={`fav-champ-${champ.id}`}
+                  className={`home-borderless-card ${isActive ? 'is-active-champ' : ''}`}
+                >
+                  <div className="home-card-top">
+                    <div className="home-card-badges">
+                      <span className="home-soft-region">
+                        <i className="bi bi-geo-alt"></i>
+                        {champ.regione || 'Nazionale'}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="home-card-fav-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeChampFavorite(champ.id);
+                      }}
+                      title="Rimuovi dai preferiti"
+                      aria-label="Rimuovi campionato dai preferiti"
+                    >
+                      <i className="bi bi-star-fill text-warning"></i>
+                    </button>
+                  </div>
+
+                  <div
+                    className="home-card-main"
+                    onClick={() => handleOpenChampionship(champ.id, champ.anno || 41, 'classifica')}
+                  >
+                    <h4 className="home-card-title" title={champ.nome}>
+                      {champ.nome}
+                    </h4>
+                    {cleanTitle !== champ.nome && (
+                      <p className="home-card-sub">{champ.nome}</p>
+                    )}
+                  </div>
+
+                  <div className="home-card-actions">
+                    <button
+                      type="button"
+                      className="home-action-btn btn-main"
+                      onClick={() => handleOpenChampionship(champ.id, champ.anno || 41, 'classifica')}
+                    >
+                      <i className="bi bi-trophy"></i>
+                      <span>Classifica</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="home-action-btn"
+                      onClick={() => handleOpenChampionship(champ.id, champ.anno || 41, 'calendario')}
+                    >
+                      <i className="bi bi-calendar3"></i>
+                      <span>Calendario</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       <section
         className="home-hero home-hero-sub"
         aria-label="Archivio e Strumenti"
@@ -1526,102 +1624,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </div>
         </section>
       )}
-      {/* ───────────────────────────────────────────────────────────
-          SEZIONE 1: CAMPIONATI PREFERITI (mostrata solo se presenti)
-         ─────────────────────────────────────────────────────────── */}
-      {resolvedFavoriteChampionships.length > 0 && (
-        <section className="home-section" aria-labelledby="heading-fav-championships">
-          <div className="home-section-header">
-            <div className="home-section-title-wrap">
-              <h3 id="heading-fav-championships" className="home-section-title">
-                Campionati Preferiti
-                <span className="home-section-count">
-                  {champCount} {champCount === 1 ? 'salvato' : 'salvati'}
-                </span>
-              </h3>
-            </div>
 
-            <button
-              type="button"
-              className="home-section-btn"
-              onClick={onOpenChampionshipModal}
-              title="Aggiungi altri campionati"
-            >
-              <i className="bi bi-plus-lg"></i>
-              <span>Sfoglia Campionati</span>
-            </button>
-          </div>
-
-          <div className="home-cards-grid home-cards-grid--compact">
-            {resolvedFavoriteChampionships.map((champ) => {
-              const serieKey = getChampionshipSerieKey(champ);
-              const serieConfig = SERIE_CONFIGS[serieKey];
-              const isActive = currentCamId === champ.id;
-              const cleanTitle = cleanChampionshipCardName(champ.nome, champ.categoria);
-
-              return (
-                <div
-                  key={`fav-champ-${champ.id}`}
-                  className={`home-borderless-card ${isActive ? 'is-active-champ' : ''}`}
-                >
-                  <div className="home-card-top">
-                    <div className="home-card-badges">
-                      <span className="home-soft-region">
-                        <i className="bi bi-geo-alt"></i>
-                        {champ.regione || 'Nazionale'}
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      className="home-card-fav-btn"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeChampFavorite(champ.id);
-                      }}
-                      title="Rimuovi dai preferiti"
-                      aria-label="Rimuovi campionato dai preferiti"
-                    >
-                      <i className="bi bi-star-fill text-warning"></i>
-                    </button>
-                  </div>
-
-                  <div
-                    className="home-card-main"
-                    onClick={() => handleOpenChampionship(champ.id, champ.anno || 41, 'classifica')}
-                  >
-                    <h4 className="home-card-title" title={champ.nome}>
-                      {champ.nome}
-                    </h4>
-                    {cleanTitle !== champ.nome && (
-                      <p className="home-card-sub">{champ.nome}</p>
-                    )}
-                  </div>
-
-                  <div className="home-card-actions">
-                    <button
-                      type="button"
-                      className="home-action-btn btn-main"
-                      onClick={() => handleOpenChampionship(champ.id, champ.anno || 41, 'classifica')}
-                    >
-                      <i className="bi bi-trophy"></i>
-                      <span>Classifica</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="home-action-btn"
-                      onClick={() => handleOpenChampionship(champ.id, champ.anno || 41, 'calendario')}
-                    >
-                      <i className="bi bi-calendar3"></i>
-                      <span>Calendario</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
 
       {/* ───────────────────────────────────────────────────────────
           SEZIONE 2: ATLETI PREFERITI
