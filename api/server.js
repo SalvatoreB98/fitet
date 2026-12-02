@@ -10,7 +10,7 @@ import fs6 from "fs";
 import { AsyncLocalStorage } from "async_hooks";
 import { createHash } from "crypto";
 import { Agent } from "undici";
-import { createClient } from "@supabase/supabase-js";
+import { createClient as createClient2 } from "@supabase/supabase-js";
 
 // server/services/cacheService.ts
 import fs from "fs";
@@ -160,13 +160,15 @@ var CacheService = class {
   }
   clear() {
     this.memoryCache.clear();
-    if (fs.existsSync(this.cacheDir)) {
-      const files = fs.readdirSync(this.cacheDir);
-      for (const file of files) {
-        if (file.endsWith(".json")) {
-          try {
-            fs.unlinkSync(path2.join(this.cacheDir, file));
-          } catch {
+    for (const dir of [this.cacheDir, this.legacyCacheDir]) {
+      if (fs.existsSync(dir)) {
+        const files = fs.readdirSync(dir);
+        for (const file of files) {
+          if (file.endsWith(".json") && file !== "athlete_mapping.json") {
+            try {
+              fs.unlinkSync(path2.join(dir, file));
+            } catch {
+            }
           }
         }
       }
@@ -174,6 +176,103 @@ var CacheService = class {
   }
 };
 var cacheService = new CacheService();
+
+// server/services/cacheVersionService.ts
+import { createClient } from "@supabase/supabase-js";
+var CACHE_VERSION_STATE_KEY = "app_cache_version";
+var MEMORY_TTL_MS = 60 * 1e3;
+var supabaseClient;
+function getSupabaseClient() {
+  if (supabaseClient !== void 0) return supabaseClient;
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
+  if (!url || !key) {
+    supabaseClient = null;
+    return null;
+  }
+  supabaseClient = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+  return supabaseClient;
+}
+var cachedState = null;
+var cachedAtMs = 0;
+async function getAppCacheInvalidatedBeforeMs() {
+  const state = await getAppCacheVersion(false);
+  const parsed = Date.parse(state.updatedAt);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+function getDefaultState() {
+  return {
+    version: "1",
+    updatedAt: (/* @__PURE__ */ new Date(0)).toISOString(),
+    reason: "init"
+  };
+}
+async function getAppCacheVersion(forceRefresh = false) {
+  if (!forceRefresh && cachedState && Date.now() - cachedAtMs < MEMORY_TTL_MS) {
+    return cachedState;
+  }
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    if (!cachedState) {
+      cachedState = getDefaultState();
+      cachedAtMs = Date.now();
+    }
+    return cachedState;
+  }
+  try {
+    const { data, error } = await supabase.from("push_state").select("value, updated_at").eq("key", CACHE_VERSION_STATE_KEY).maybeSingle();
+    if (!error && data?.value) {
+      const parsed = JSON.parse(data.value);
+      if (parsed?.version) {
+        cachedState = {
+          version: String(parsed.version),
+          updatedAt: parsed.updatedAt || data.updated_at || (/* @__PURE__ */ new Date()).toISOString(),
+          reason: parsed.reason
+        };
+        cachedAtMs = Date.now();
+        return cachedState;
+      }
+    }
+  } catch (err) {
+    console.warn("[CacheVersion] Errore lettura versione cache da Supabase:", err);
+  }
+  if (!cachedState) {
+    cachedState = getDefaultState();
+  }
+  cachedAtMs = Date.now();
+  return cachedState;
+}
+async function bumpAppCacheVersion(reason = "manual") {
+  const now = /* @__PURE__ */ new Date();
+  const nextState = {
+    version: String(now.getTime()),
+    updatedAt: now.toISOString(),
+    reason
+  };
+  cachedState = nextState;
+  cachedAtMs = Date.now();
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      const { error } = await supabase.from("push_state").upsert(
+        {
+          key: CACHE_VERSION_STATE_KEY,
+          value: JSON.stringify(nextState),
+          updated_at: nextState.updatedAt
+        },
+        { onConflict: "key" }
+      );
+      if (error) {
+        console.warn("[CacheVersion] Errore salvataggio versione cache su Supabase:", error.message);
+      }
+    } catch (err) {
+      console.warn("[CacheVersion] Eccezione salvataggio versione cache su Supabase:", err);
+    }
+  }
+  return nextState;
+}
 
 // server/services/fitetClient.ts
 var BASE_URL = "https://portale.fitet.org";
@@ -220,19 +319,19 @@ function isTransientUpstreamError(err) {
   const msg = String(err?.message || "");
   return code === "UND_ERR_CONNECT_TIMEOUT" || code === "UND_ERR_SOCKET" || code === "ECONNRESET" || code === "ETIMEDOUT" || code === "EAI_AGAIN" || name === "AbortError" || msg.includes("Connect Timeout Error") || msg.includes("FITeT HTTP error: 502") || msg.includes("FITeT HTTP error: 503") || msg.includes("FITeT HTTP error: 504");
 }
-var supabaseClient;
-function getSupabaseClient() {
-  if (supabaseClient !== void 0) return supabaseClient;
+var supabaseClient2;
+function getSupabaseClient2() {
+  if (supabaseClient2 !== void 0) return supabaseClient2;
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
   if (!url || !key) {
-    supabaseClient = null;
+    supabaseClient2 = null;
     return null;
   }
-  supabaseClient = createClient(url, key, {
+  supabaseClient2 = createClient2(url, key, {
     auth: { persistSession: false, autoRefreshToken: false }
   });
-  return supabaseClient;
+  return supabaseClient2;
 }
 var DEFAULT_HEADERS = {
   "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
@@ -286,11 +385,20 @@ function shouldPersistInSupabase(url) {
   return !normalized.includes("ajax.php") && !normalized.includes("scelta_atleta");
 }
 async function getSupabaseCachedHtml(cacheKey) {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient2();
   if (!supabase) return null;
   try {
-    const { data, error } = await supabase.from("push_state").select("value").eq("key", `${SUPABASE_CACHE_PREFIX}${cacheKey}`).maybeSingle();
+    const [{ data, error }, invalidatedBeforeMs] = await Promise.all([
+      supabase.from("push_state").select("value, updated_at").eq("key", `${SUPABASE_CACHE_PREFIX}${cacheKey}`).maybeSingle(),
+      getAppCacheInvalidatedBeforeMs()
+    ]);
     if (error || !data?.value) return null;
+    if (invalidatedBeforeMs > 0 && data.updated_at) {
+      const rowUpdatedMs = Date.parse(data.updated_at);
+      if (Number.isFinite(rowUpdatedMs) && rowUpdatedMs < invalidatedBeforeMs) {
+        return null;
+      }
+    }
     const parsed = JSON.parse(data.value);
     if (typeof parsed?.html !== "string" || typeof parsed?.expiresAt !== "number") {
       return null;
@@ -306,7 +414,7 @@ async function getSupabaseCachedHtml(cacheKey) {
   }
 }
 async function setSupabaseCachedHtml(cacheKey, html, ttlMs) {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient2();
   if (!supabase || !html) return;
   try {
     const payload = JSON.stringify({
@@ -323,6 +431,53 @@ async function setSupabaseCachedHtml(cacheKey, html, ttlMs) {
     );
   } catch {
   }
+}
+async function clearSupabaseUpstreamCache(maxDurationMs = 7500) {
+  const supabase = getSupabaseClient2();
+  if (!supabase) {
+    return { deleted: 0, configured: false, timedOut: false };
+  }
+  let totalDeleted = 0;
+  const chunkSize = 80;
+  const fetchSize = chunkSize * 3;
+  const deadline = Date.now() + maxDurationMs;
+  let timedOut = false;
+  try {
+    while (true) {
+      if (Date.now() >= deadline) {
+        timedOut = true;
+        break;
+      }
+      const { data: rows, error: selectErr } = await supabase.from("push_state").select("key").like("key", `${SUPABASE_CACHE_PREFIX}%`).limit(fetchSize);
+      if (selectErr) {
+        console.warn("[FitetClient] Errore lettura chiavi fitet_cache su Supabase:", selectErr.message);
+        break;
+      }
+      const keys = (rows || []).map((r) => r.key).filter(Boolean);
+      if (keys.length === 0) break;
+      const chunks = [];
+      for (let i = 0; i < keys.length; i += chunkSize) {
+        chunks.push(keys.slice(i, i + chunkSize));
+      }
+      const results = await Promise.all(
+        chunks.map(async (chunk) => {
+          const { error: deleteErr } = await supabase.from("push_state").delete().in("key", chunk);
+          if (deleteErr) {
+            console.warn("[FitetClient] Errore cancellazione batch fitet_cache su Supabase:", deleteErr.message);
+            return 0;
+          }
+          return chunk.length;
+        })
+      );
+      const roundDeleted = results.reduce((sum, n) => sum + n, 0);
+      totalDeleted += roundDeleted;
+      if (roundDeleted === 0 || keys.length < fetchSize) break;
+    }
+  } catch (err) {
+    console.warn("[FitetClient] Eccezione durante pulizia cache Supabase:", err);
+  }
+  inFlightFetches.clear();
+  return { deleted: totalDeleted, configured: true, timedOut };
 }
 async function withUpstreamCache(cacheKey, url, loader, forceBypass = false) {
   const bypassed = forceBypass || isCacheBypassed();
@@ -609,7 +764,7 @@ ${customReferer || "default"}`
 };
 
 // server/services/viewsService.ts
-import { createClient as createClient2 } from "@supabase/supabase-js";
+import { createClient as createClient3 } from "@supabase/supabase-js";
 import dotenv from "dotenv";
 dotenv.config();
 var ViewsService = class {
@@ -632,7 +787,7 @@ var ViewsService = class {
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
     if (url && key) {
       try {
-        this.supabase = createClient2(url, key, {
+        this.supabase = createClient3(url, key, {
           auth: {
             persistSession: false,
             autoRefreshToken: false
@@ -714,12 +869,12 @@ var ViewsService = class {
 var viewsService = new ViewsService();
 
 // server/services/analyticsService.ts
-import { createClient as createClient4 } from "@supabase/supabase-js";
+import { createClient as createClient5 } from "@supabase/supabase-js";
 import crypto from "crypto";
 import dotenv3 from "dotenv";
 
 // server/services/trafficSourceService.ts
-import { createClient as createClient3 } from "@supabase/supabase-js";
+import { createClient as createClient4 } from "@supabase/supabase-js";
 import dotenv2 from "dotenv";
 dotenv2.config();
 var MAX_SOURCE_LEN = 100;
@@ -766,7 +921,7 @@ var TrafficSourceService = class {
     const url = process.env.SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
     if (url && key) {
-      this.client = createClient3(url, key, {
+      this.client = createClient4(url, key, {
         auth: { persistSession: false, autoRefreshToken: false }
       });
     }
@@ -985,7 +1140,7 @@ var AnalyticsService = class {
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
     if (url && key) {
       try {
-        this.supabase = createClient4(url, key, {
+        this.supabase = createClient5(url, key, {
           auth: {
             persistSession: false,
             autoRefreshToken: false
@@ -2107,6 +2262,35 @@ function renderAnalyticsAdminHtml() {
       gap: 8px;
       flex-wrap: wrap;
     }
+    .range-btn.danger-btn {
+      border-color: rgba(239, 68, 68, 0.38);
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.08);
+    }
+    .range-btn.danger-btn:hover:not(:disabled) {
+      border-color: rgba(239, 68, 68, 0.7);
+      color: #fecaca;
+      background: rgba(239, 68, 68, 0.16);
+    }
+    .range-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .cache-banner {
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #6ee7b7;
+      padding: 10px 14px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      font-size: 0.82rem;
+      display: none;
+    }
+    .cache-banner.is-error {
+      background: rgba(239, 68, 68, 0.1);
+      border-color: rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+    }
     .schedule-chip {
       font-size: 0.7rem;
       font-weight: 500;
@@ -2143,10 +2327,12 @@ function renderAnalyticsAdminHtml() {
         <button class="range-btn active" data-days="30" id="btn30">Dal 4 Nov</button>
         <button class="range-btn" data-days="7" id="btn7">Ultimi 7 giorni</button>
         <button class="range-btn" id="btnRefresh">Aggiorna</button>
+        <button class="range-btn danger-btn" id="btnClearCache" title="Svuota cache server, Supabase e forza il refresh di localStorage/sessionStorage dei client">Svuota cache</button>
       </div>
     </div>
 
     <div class="warn-banner" id="configWarn"></div>
+    <div class="cache-banner" id="cacheStatusBanner"></div>
 
     <div class="card main-card">
       <div class="metric-tabs">
@@ -2897,6 +3083,47 @@ function renderAnalyticsAdminHtml() {
     document.getElementById('btn30').addEventListener('click', () => loadAnalytics(30));
     document.getElementById('btnRefresh').addEventListener('click', () => loadAnalytics(currentDays));
 
+    document.getElementById('btnClearCache').addEventListener('click', async () => {
+      const ok = window.confirm(
+        'Svuotare TUTTA la cache (Server RAM/disco + Supabase HTML + flag di aggiornamento localStorage/sessionStorage per tutti gli utenti)?'
+      );
+      if (!ok) return;
+
+      const btn = document.getElementById('btnClearCache');
+      const banner = document.getElementById('cacheStatusBanner');
+      btn.disabled = true;
+      btn.textContent = 'Svuotamento...';
+      banner.style.display = 'none';
+      banner.classList.remove('is-error');
+
+      try {
+        const res = await fetch('/api/admin/clear-cache', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: 'Aggiornamento classifiche da Admin' }),
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || ('HTTP ' + res.status));
+        }
+        const supaCount = Number(data.supabaseDeleted || 0).toLocaleString('it-IT');
+        const ver = data.cacheVersion && data.cacheVersion.version ? data.cacheVersion.version : '-';
+        banner.textContent =
+          'Cache svuotata con successo! Rimosse ' + supaCount +
+          ' voci HTML da Supabase, pulita cache server e aggiornato il flag client (v.' + ver +
+          '): al prossimo accesso tutti i browser aggiorneranno localStorage e sessionStorage.';
+        banner.style.display = 'block';
+      } catch (err) {
+        banner.textContent = 'Errore svuotamento cache: ' + (err && err.message ? err.message : String(err));
+        banner.classList.add('is-error');
+        banner.style.display = 'block';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Svuota cache';
+      }
+    });
+
     document.querySelectorAll('[data-schedule-metric]').forEach((btn) => {
       btn.addEventListener('click', () => {
         activeScheduleMetric = btn.dataset.scheduleMetric || 'pages';
@@ -2917,7 +3144,7 @@ import * as cheerio2 from "cheerio";
 
 // server/services/pushService.ts
 import webpush from "web-push";
-import { createClient as createClient5 } from "@supabase/supabase-js";
+import { createClient as createClient6 } from "@supabase/supabase-js";
 import dotenv4 from "dotenv";
 dotenv4.config();
 var SUBSCRIPTION_CONTEXTS_STATE_KEY = "push_subscription_contexts";
@@ -2941,7 +3168,7 @@ var PushService = class {
       return;
     }
     try {
-      this.supabase = createClient5(url, key, {
+      this.supabase = createClient6(url, key, {
         auth: {
           persistSession: false,
           autoRefreshToken: false
@@ -8444,7 +8671,7 @@ async function generateAthleteStoryCard(athlete, theme = "panoramica", options) 
 }
 
 // server/services/youtubeSyncService.ts
-import { createClient as createClient6 } from "@supabase/supabase-js";
+import { createClient as createClient7 } from "@supabase/supabase-js";
 import dotenv5 from "dotenv";
 dotenv5.config();
 var YOUTUBE_CHANNELS = [
@@ -8524,7 +8751,7 @@ var YouTubeSyncService = class {
       return;
     }
     try {
-      this.supabase = createClient6(url, key, {
+      this.supabase = createClient7(url, key, {
         auth: {
           persistSession: false,
           autoRefreshToken: false
@@ -10563,7 +10790,7 @@ async function checkNewTorneiAndNotify(options = {}) {
 }
 
 // server/services/torneoRegistrationsService.ts
-import { createClient as createClient7 } from "@supabase/supabase-js";
+import { createClient as createClient8 } from "@supabase/supabase-js";
 var BASE_URL2 = "https://portale.fitet.org/risultati/tornei";
 var TABLE_NAME = "torneo_registrations";
 var UPSERT_CHUNK_SIZE = 500;
@@ -10591,7 +10818,7 @@ var TorneoRegistrationsService = class {
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
     if (url && key) {
       try {
-        this.supabase = createClient7(url, key, {
+        this.supabase = createClient8(url, key, {
           auth: { persistSession: false, autoRefreshToken: false }
         });
       } catch (err) {
@@ -10828,6 +11055,18 @@ async function runRankingCheck() {
       return null;
     })
   ]);
+  if (ranking?.changed) {
+    try {
+      cacheService.clear();
+      await Promise.all([
+        clearSupabaseUpstreamCache(),
+        bumpAppCacheVersion(`Nuova classifica FITeT ID_CLASS ${idClass}`)
+      ]);
+      console.log(`\u{1F9F9} [CronJobs] Nuova classifica ID_CLASS=${idClass}: cache globale invalidata.`);
+    } catch (err) {
+      console.warn("[CronJobs] Errore invalidazione cache al cambio classifica:", err);
+    }
+  }
   return {
     idClass,
     ranking,
@@ -11855,7 +12094,7 @@ app.use((req, res, next) => {
   if (req.path.startsWith("/api/") || req.path.startsWith("/admin")) {
     res.setHeader("X-Robots-Tag", "noindex, nofollow");
   }
-  if (req.path.startsWith("/api/push/") || req.path.startsWith("/api/videos/sync") || req.path === "/api/analytics" || req.path.startsWith("/admin") || isForceRefreshRequest(req)) {
+  if (req.path.startsWith("/api/push/") || req.path.startsWith("/api/videos/sync") || req.path.startsWith("/api/admin/") || req.path === "/api/analytics" || req.path === "/api/cache-version" || req.path.startsWith("/admin") || isForceRefreshRequest(req)) {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     res.setHeader("CDN-Cache-Control", "no-store");
     return next();
@@ -14274,6 +14513,46 @@ app.post("/api/click", express.text({ type: "text/plain" }), async (req, res) =>
   res.setHeader("Cache-Control", "no-store");
   return res.status(200).json({ ok: true });
 });
+app.get("/api/cache-version", async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.setHeader("CDN-Cache-Control", "no-store");
+  try {
+    const state = await getAppCacheVersion(false);
+    return res.json(state);
+  } catch (err) {
+    return res.status(500).json({ error: err?.message || "Errore lettura cache version" });
+  }
+});
+app.post("/api/admin/clear-cache", requireAnalyticsBasicAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.setHeader("CDN-Cache-Control", "no-store");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  const reason = typeof req.body?.reason === "string" && req.body.reason.trim() ? req.body.reason.trim().slice(0, 140) : "Pulizia manuale da Admin";
+  try {
+    cacheService.clear();
+    ogCardCache.clear();
+    athleteResolver.reloadMapping();
+    const [supabaseResult, cacheVersion] = await Promise.all([
+      clearSupabaseUpstreamCache(),
+      bumpAppCacheVersion(reason)
+    ]);
+    console.log(
+      `\u{1F9F9} [AdminCacheClear] Cache svuotata (Supabase deleted=${supabaseResult.deleted}, version=${cacheVersion.version}, reason="${reason}")`
+    );
+    return res.json({
+      success: true,
+      supabaseDeleted: supabaseResult.deleted,
+      supabaseConfigured: supabaseResult.configured,
+      cacheVersion,
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  } catch (err) {
+    console.error("[AdminCacheClear] Errore durante lo svuotamento cache:", err);
+    return res.status(500).json({
+      error: err?.message || "Errore durante lo svuotamento della cache"
+    });
+  }
+});
 app.get("/api/analytics", requireAnalyticsBasicAuth, async (req, res) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
   res.setHeader("CDN-Cache-Control", "no-store");
@@ -14281,8 +14560,11 @@ app.get("/api/analytics", requireAnalyticsBasicAuth, async (req, res) => {
   try {
     const requestedDays = Number(req.query.days);
     const days = requestedDays === 7 ? 7 : 30;
-    const summary = await analyticsService.getAnalytics(days);
-    return res.json(summary);
+    const [summary, cacheVersion] = await Promise.all([
+      analyticsService.getAnalytics(days),
+      getAppCacheVersion(false)
+    ]);
+    return res.json({ ...summary, cacheVersion });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Errore caricamento analytics";
     return res.status(500).json({ error: message });

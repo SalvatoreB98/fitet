@@ -171,13 +171,15 @@ export class CacheService {
 
   clear(): void {
     this.memoryCache.clear();
-    if (fs.existsSync(this.cacheDir)) {
-      const files = fs.readdirSync(this.cacheDir);
-      for (const file of files) {
-        if (file.endsWith('.json')) {
-          try {
-            fs.unlinkSync(path.join(this.cacheDir, file));
-          } catch {}
+    for (const dir of [this.cacheDir, this.legacyCacheDir]) {
+      if (fs.existsSync(dir)) {
+        const files = fs.readdirSync(dir);
+        for (const file of files) {
+          if (file.endsWith('.json') && file !== 'athlete_mapping.json') {
+            try {
+              fs.unlinkSync(path.join(dir, file));
+            } catch {}
+          }
         }
       }
     }

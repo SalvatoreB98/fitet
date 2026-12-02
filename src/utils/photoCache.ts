@@ -119,6 +119,26 @@ export function markPhotoError(url?: string | null): void {
   persistCacheDebounced();
 }
 
+/** Clear all in-memory and sessionStorage photo caches */
+export function clearPhotoCache(): void {
+  loadedSet.clear();
+  errorSet.clear();
+  imageKeepAliveCache.clear();
+  inFlightPreloads.clear();
+  if (persistTimeout !== null && typeof window !== 'undefined') {
+    window.clearTimeout(persistTimeout);
+    persistTimeout = null;
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      sessionStorage.removeItem(SESSION_KEY_OK);
+      sessionStorage.removeItem(SESSION_KEY_ERR);
+    } catch {
+      // ignore storage errors
+    }
+  }
+}
+
 /** Preload photo via browser Image constructor */
 export function preloadPhoto(url?: string | null): Promise<boolean> {
   const key = extractPhotoKey(url);

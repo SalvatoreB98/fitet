@@ -11,6 +11,7 @@ import { createHash } from 'crypto';
 import { Agent } from 'undici';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { cacheService } from './cacheService';
+import { getAppCacheInvalidatedBeforeMs } from './cacheVersionService';
 
 const BASE_URL = 'https://portale.fitet.org';
 const CONNECT_TIMEOUT_MS = 25_000;
@@ -186,13 +187,26 @@ async function getSupabaseCachedHtml(
   if (!supabase) return null;
 
   try {
-    const { data, error } = await supabase
-      .from('push_state')
-      .select('value')
-      .eq('key', `${SUPABASE_CACHE_PREFIX}${cacheKey}`)
-      .maybeSingle();
+    const [{ data, error }, invalidatedBeforeMs] = await Promise.all([
+      supabase
+        .from('push_state')
+        .select('value, updated_at')
+        .eq('key', `${SUPABASE_CACHE_PREFIX}${cacheKey}`)
+        .maybeSingle(),
+      getAppCacheInvalidatedBeforeMs(),
+    ]);
 
     if (error || !data?.value) return null;
+
+    // Se la voce è stata salvata prima dell'ultimo svuotamento globale della cache,
+    // scartala immediatamente senza attendere la cancellazione fisica di tutte le righe.
+    if (invalidatedBeforeMs > 0 && data.updated_at) {
+      const rowUpdatedMs = Date.parse(data.updated_at);
+      if (Number.isFinite(rowUpdatedMs) && rowUpdatedMs < invalidatedBeforeMs) {
+        return null;
+      }
+    }
+
     const parsed = JSON.parse(data.value) as { html?: string; expiresAt?: number };
     if (typeof parsed?.html !== 'string' || typeof parsed?.expiresAt !== 'number') {
       return null;
@@ -231,6 +245,78 @@ async function setSupabaseCachedHtml(cacheKey: string, html: string, ttlMs: numb
   } catch {
     // Non bloccare il flusso in caso di errore di scrittura cache su Supabase
   }
+}
+
+/**
+ * Elimina le voci HTML cachate su Supabase (`push_state` con chiave `fitet_cache:*`)
+ * usando batch piccoli (80 chiavi -> URL sicuro < 6KB) entro un budget temporale sicuro.
+ * Nota: l'invalidazione logica è comunque ISTANTANEA grazie a `bumpAppCacheVersion()`
+ * confrontato con `updated_at` in `getSupabaseCachedHtml()`.
+ */
+export async function clearSupabaseUpstreamCache(
+  maxDurationMs = 7500
+): Promise<{ deleted: number; configured: boolean; timedOut: boolean }> {
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    return { deleted: 0, configured: false, timedOut: false };
+  }
+
+  let totalDeleted = 0;
+  const chunkSize = 80;
+  const fetchSize = chunkSize * 3; // 240 chiavi per giro, eliminate in 3 batch paralleli da 80
+  const deadline = Date.now() + maxDurationMs;
+  let timedOut = false;
+
+  try {
+    while (true) {
+      if (Date.now() >= deadline) {
+        timedOut = true;
+        break;
+      }
+
+      const { data: rows, error: selectErr } = await supabase
+        .from('push_state')
+        .select('key')
+        .like('key', `${SUPABASE_CACHE_PREFIX}%`)
+        .limit(fetchSize);
+
+      if (selectErr) {
+        console.warn('[FitetClient] Errore lettura chiavi fitet_cache su Supabase:', selectErr.message);
+        break;
+      }
+
+      const keys = (rows || []).map((r: { key: string }) => r.key).filter(Boolean);
+      if (keys.length === 0) break;
+
+      const chunks: string[][] = [];
+      for (let i = 0; i < keys.length; i += chunkSize) {
+        chunks.push(keys.slice(i, i + chunkSize));
+      }
+
+      const results = await Promise.all(
+        chunks.map(async (chunk) => {
+          const { error: deleteErr } = await supabase
+            .from('push_state')
+            .delete()
+            .in('key', chunk);
+          if (deleteErr) {
+            console.warn('[FitetClient] Errore cancellazione batch fitet_cache su Supabase:', deleteErr.message);
+            return 0;
+          }
+          return chunk.length;
+        })
+      );
+
+      const roundDeleted = results.reduce((sum, n) => sum + n, 0);
+      totalDeleted += roundDeleted;
+      if (roundDeleted === 0 || keys.length < fetchSize) break;
+    }
+  } catch (err) {
+    console.warn('[FitetClient] Eccezione durante pulizia cache Supabase:', err);
+  }
+
+  inFlightFetches.clear();
+  return { deleted: totalDeleted, configured: true, timedOut };
 }
 
 async function withUpstreamCache(

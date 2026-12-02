@@ -4,8 +4,9 @@ import cors from 'cors';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
-import { FitetClient, withFitetCacheBypass } from './services/fitetClient';
+import { FitetClient, withFitetCacheBypass, clearSupabaseUpstreamCache } from './services/fitetClient';
 import { cacheService } from './services/cacheService';
+import { getAppCacheVersion, bumpAppCacheVersion } from './services/cacheVersionService';
 import { viewsService } from './services/viewsService';
 import { analyticsService, normalizeAnalyticsPagePath } from './services/analyticsService';
 import {
@@ -167,11 +168,13 @@ app.use((req, res, next) => {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     }
 
-    // Cron jobs, sincronizzazioni video, analytics admin e richieste con force refresh: non devono MAI essere cachati
+    // Cron jobs, sincronizzazioni video, analytics admin, cache-version e richieste con force refresh: non devono MAI essere cachati
     if (
         req.path.startsWith('/api/push/') ||
         req.path.startsWith('/api/videos/sync') ||
+        req.path.startsWith('/api/admin/') ||
         req.path === '/api/analytics' ||
+        req.path === '/api/cache-version' ||
         req.path.startsWith('/admin') ||
         isForceRefreshRequest(req)
     ) {
@@ -3273,6 +3276,60 @@ app.post('/api/click', express.text({ type: 'text/plain' }), async (req, res) =>
     return res.status(200).json({ ok: true });
 });
 
+// Endpoint pubblico leggero: espone il flag/versione della cache globale
+// così i browser/PWA all'atterraggio possono svuotare localStorage/sessionStorage quando serve.
+app.get('/api/cache-version', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    try {
+        const state = await getAppCacheVersion(false);
+        return res.json(state);
+    } catch (err: any) {
+        return res.status(500).json({ error: err?.message || 'Errore lettura cache version' });
+    }
+});
+
+// Endpoint admin protetto: svuota TUTTE le cache (RAM, disco, OG cards, Supabase fitet_cache:*)
+// e aggiorna il flag di versione per forzare il refresh di localStorage/sessionStorage sui client.
+app.post('/api/admin/clear-cache', requireAnalyticsBasicAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+
+    const reason =
+        typeof req.body?.reason === 'string' && req.body.reason.trim()
+            ? req.body.reason.trim().slice(0, 140)
+            : 'Pulizia manuale da Admin';
+
+    try {
+        cacheService.clear();
+        ogCardCache.clear();
+        athleteResolver.reloadMapping();
+
+        const [supabaseResult, cacheVersion] = await Promise.all([
+            clearSupabaseUpstreamCache(),
+            bumpAppCacheVersion(reason),
+        ]);
+
+        console.log(
+            `🧹 [AdminCacheClear] Cache svuotata (Supabase deleted=${supabaseResult.deleted}, version=${cacheVersion.version}, reason="${reason}")`
+        );
+
+        return res.json({
+            success: true,
+            supabaseDeleted: supabaseResult.deleted,
+            supabaseConfigured: supabaseResult.configured,
+            cacheVersion,
+            timestamp: new Date().toISOString(),
+        });
+    } catch (err: any) {
+        console.error('[AdminCacheClear] Errore durante lo svuotamento cache:', err);
+        return res.status(500).json({
+            error: err?.message || 'Errore durante lo svuotamento della cache',
+        });
+    }
+});
+
 app.get('/api/analytics', requireAnalyticsBasicAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.setHeader('CDN-Cache-Control', 'no-store');
@@ -3281,8 +3338,11 @@ app.get('/api/analytics', requireAnalyticsBasicAuth, async (req, res) => {
     try {
         const requestedDays = Number(req.query.days);
         const days = requestedDays === 7 ? 7 : 30;
-        const summary = await analyticsService.getAnalytics(days);
-        return res.json(summary);
+        const [summary, cacheVersion] = await Promise.all([
+            analyticsService.getAnalytics(days),
+            getAppCacheVersion(false),
+        ]);
+        return res.json({ ...summary, cacheVersion });
     } catch (err) {
         const message = err instanceof Error ? err.message : 'Errore caricamento analytics';
         return res.status(500).json({ error: message });
