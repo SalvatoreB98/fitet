@@ -671,7 +671,7 @@ app.get('/api/ranking', async (req, res) => {
     const comit = req.query.comit ? String(req.query.comit).trim() : '';
     const forceRefresh = isForceRefreshRequest(req);
 
-    // Rileva automaticamente l'ID classifica attuale (es. 248, 249...), consentendo override via query param
+    // Rileva automaticamente l'ID classifica attuale (es. 249, 250...), consentendo override via query param
     const idClass = req.query.idClass ? parseInt(req.query.idClass as string, 10) : await getLatestIdClass(forceRefresh);
 
     // Category / Filter parameters
@@ -705,7 +705,8 @@ app.get('/api/ranking', async (req, res) => {
             url = `https://portale.fitet.org/risultati/new_rank/ranking_unica.php?SESSO=${sesso}&ID_CLASS=${idClass}&ZU=1&TIPO=${tipo}&SETT=${sett}&page=${page}&S=${s}&FQ=${fq}&G=${g}&V=${v}${pParam}`;
         }
 
-        const html = await FitetClient.fetchHtml(url, true);
+        const referer = `https://portale.fitet.org/risultati/new_rank/testaclassifica_auto.php?ID_CLASS=${idClass}&ID=1&PASS=20`;
+        const html = await FitetClient.fetchHtml(url, true, referer);
         const result = parseRankingHtml(html, sesso, page, comitId, catDef?.key || categoryKey || 'generale');
 
         cacheService.set(cacheKey, result, 60 * 60 * 1000); // 1 hour TTL
@@ -1043,10 +1044,13 @@ app.get('/api/tornei/dettaglio', async (req, res) => {
 });
 
 // Helper: risolve i punti della classifica attuale in vigore per un singolo iscritto a un torneo
-async function resolveSingleIscrittoCurrentPoints(item: {
-    nome: string;
-    atletaId?: string | null;
-}): Promise<{ atletaId: string | null; puntiClassificaAttuale: number | null }> {
+async function resolveSingleIscrittoCurrentPoints(
+    item: {
+        nome: string;
+        atletaId?: string | null;
+    },
+    idClass?: number
+): Promise<{ atletaId: string | null; puntiClassificaAttuale: number | null }> {
     const rawName = (item.nome || '').trim();
     if (!rawName) return { atletaId: null, puntiClassificaAttuale: null };
 
@@ -1061,13 +1065,14 @@ async function resolveSingleIscrittoCurrentPoints(item: {
         return { atletaId: null, puntiClassificaAttuale: null };
     }
 
-    const ptsCacheKey = `atleta_pts_${atletaId}`;
+    const resolvedIdClass = idClass ?? await getLatestIdClass(false, false);
+    const ptsCacheKey = `atleta_pts_${atletaId}_c${resolvedIdClass}`;
     const cachedPts = cacheService.get<number>(ptsCacheKey);
     if (typeof cachedPts === 'number' && cachedPts > 0) {
         return { atletaId, puntiClassificaAttuale: cachedPts };
     }
 
-    const cachedAtleta = cacheService.get<any>(`atleta_${atletaId}`);
+    const cachedAtleta = cacheService.get<any>(`atleta_${atletaId}_c${resolvedIdClass}`);
     if (cachedAtleta) {
         const storico = cachedAtleta.storicoClassifica || [];
         const lastSnap = storico.length > 0 ? storico[storico.length - 1] : null;
@@ -1083,7 +1088,7 @@ async function resolveSingleIscrittoCurrentPoints(item: {
     }
 
     try {
-        const html = await FitetClient.fetchSchedaAtleta(atletaId);
+        const html = await FitetClient.fetchSchedaAtleta(atletaId, resolvedIdClass);
         const parsed = parseDettaglioAtleta(html, atletaId);
         const storico = parsed.storicoClassifica || [];
         const lastSnap = storico.length > 0 ? storico[storico.length - 1] : null;
@@ -1112,6 +1117,8 @@ async function enrichIscrittiWithCurrentRankingPoints(
 ): Promise<void> {
     if (!iscritti || iscritti.length === 0) return;
 
+    const idClass = await getLatestIdClass(false, false);
+
     // 1. Popola subito da cache in-memory a costo 0ms
     const pendingIndices: number[] = [];
     for (let i = 0; i < iscritti.length; i++) {
@@ -1119,7 +1126,7 @@ async function enrichIscrittiWithCurrentRankingPoints(
         if (item.puntiClassificaAttuale && item.puntiClassificaAttuale > 0) continue;
 
         if (item.atletaId) {
-            const cachedPts = cacheService.get<number>(`atleta_pts_${item.atletaId}`);
+            const cachedPts = cacheService.get<number>(`atleta_pts_${item.atletaId}_c${idClass}`);
             if (typeof cachedPts === 'number' && cachedPts > 0) {
                 item.puntiClassificaAttuale = cachedPts;
                 continue;
@@ -1136,7 +1143,7 @@ async function enrichIscrittiWithCurrentRankingPoints(
             while (cursor < pendingIndices.length) {
                 const idx = pendingIndices[cursor++];
                 const target = iscritti[idx];
-                const resolved = await resolveSingleIscrittoCurrentPoints(target);
+                const resolved = await resolveSingleIscrittoCurrentPoints(target, idClass);
                 if (resolved.atletaId) target.atletaId = resolved.atletaId;
                 if (resolved.puntiClassificaAttuale !== null) {
                     target.puntiClassificaAttuale = resolved.puntiClassificaAttuale;
@@ -1459,7 +1466,8 @@ app.get('/api/atleta/:id', async (req, res) => {
         }
     }
 
-    const cacheKey = `atleta_${id}`;
+    let resolvedIdClass = await getLatestIdClass(forceRefresh);
+    const cacheKey = `atleta_${id}_c${resolvedIdClass}`;
 
     try {
         if (!forceRefresh) {
@@ -1509,7 +1517,6 @@ app.get('/api/atleta/:id', async (req, res) => {
             }
         }
 
-        let resolvedIdClass = await getLatestIdClass();
         const html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
 
         // Extract & parse official ranking matches from #fragment-3 iframe
@@ -2009,7 +2016,9 @@ app.get('/api/atleta-campionato-partite', async (req, res) => {
         }
     }
 
-    const cachedAtleta = cacheService.get<any>(`atleta_${atletaId}`);
+    const latestIdClass = await getLatestIdClass(false, false);
+    const atletaCacheKey = `atleta_${atletaId}_c${latestIdClass}`;
+    const cachedAtleta = cacheService.get<any>(atletaCacheKey);
     if (!atletaNome && cachedAtleta?.anagrafica?.nome) {
         atletaNome = cachedAtleta.anagrafica.nome;
     }
@@ -2062,7 +2071,7 @@ app.get('/api/atleta-campionato-partite', async (req, res) => {
                 };
                 cachedAtleta.campionatoAttuale = campEntry;
                 cachedAtleta.campionatiGiocati = [campEntry];
-                cacheService.set(`atleta_${atletaId}`, cachedAtleta, TTL_ATLETA);
+                cacheService.set(atletaCacheKey, cachedAtleta, TTL_ATLETA);
             }
         } else {
             return res.json({ matches: [], squadra: null });
@@ -2387,7 +2396,8 @@ app.post('/api/push/subscribe', async (req, res) => {
 
         // Se abbiamo playerId ma nessun campionato ancora risolto, controlla la cache atleta
         if (playerId && parsedCamIds.length === 0) {
-            const cachedAthlete = cacheService.get<DettaglioAtleta>(`atleta_${playerId}`);
+            const latestIdClass = await getLatestIdClass(false, false);
+            const cachedAthlete = cacheService.get<DettaglioAtleta>(`atleta_${playerId}_c${latestIdClass}`);
             if (cachedAthlete?.campionatiGiocati?.length) {
                 for (const c of cachedAthlete.campionatiGiocati) {
                     if (c.camId && !parsedCamIds.includes(c.camId)) {
@@ -2730,13 +2740,13 @@ app.get('/api/videos', async (req, res) => {
 // Dynamic Open Graph & Instagram Story Image Generation
 // ---------------------------------------------------------------------------
 async function getOrFetchAthlete(id: string) {
-    const cacheKey = `atleta_${id}`;
+    const resolvedIdClass = await getLatestIdClass(false, false);
+    const cacheKey = `atleta_${id}_c${resolvedIdClass}`;
     const cached = cacheService.get<any>(cacheKey);
     const isHollow = !cached || !cached.anagrafica || cached.anagrafica.nome?.startsWith('Atleta ') || (cached.anagrafica.punti === 0 && (!cached.storicoClassifica || cached.storicoClassifica.length === 0));
     if (cached && !isHollow) return cached;
 
     try {
-        let resolvedIdClass = await getLatestIdClass();
         const html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
         let partiteRanking: any = undefined;
         let iframeUrl = extractRankingIframeUrl(html);

@@ -610,10 +610,10 @@ export const societyService = {
     atletaId: string,
     anno = DEFAULT_ANNO
   ): Promise<SocietaDetectResponse> {
-    let athlete: DettaglioAtleta | null = cacheService.get<DettaglioAtleta>(`atleta_${atletaId}`);
+    const idClass = await getLatestIdClass(false, false);
+    let athlete: DettaglioAtleta | null = cacheService.get<DettaglioAtleta>(`atleta_${atletaId}_c${idClass}`);
     if (!athlete) {
       try {
-        const idClass = await getLatestIdClass(false, false);
         const html = await FitetClient.fetchSchedaAtleta(atletaId, idClass);
         athlete = parseDettaglioAtleta(html, atletaId);
       } catch (err) {

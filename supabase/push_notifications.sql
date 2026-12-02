@@ -62,7 +62,7 @@ alter table public.push_state enable row level security;
 --    Decommenta e imposta l'ID_CLASS attuale se vuoi forzare il baseline.
 --
 -- insert into public.push_state (key, value)
--- values ('latest_ranking_id_class', '248')
+-- values ('latest_ranking_id_class', '249')
 -- on conflict (key) do update
 --   set value = excluded.value,
 --       updated_at = now();

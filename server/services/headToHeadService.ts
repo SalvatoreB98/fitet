@@ -1,11 +1,11 @@
 import { FitetClient } from './fitetClient';
 import { cacheService } from './cacheService';
 import { athleteResolver } from './athleteResolver';
+import { DEFAULT_ID_CLASS } from './rankingClassService';
 import { parseHeadToHead } from '../parsers/headToHeadParser';
 import { HeadToHeadData, PartiteRankingAtleta } from '../../src/types/fitet';
 
 const TTL_HEAD_TO_HEAD = 24 * 60 * 60 * 1000; // 24 hours
-const DEFAULT_ID_CLASS = 248;
 
 export class HeadToHeadService {
   /**

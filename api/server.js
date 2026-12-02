@@ -442,7 +442,7 @@ var FitetClient = class {
     };
     if (isAjax) {
       headers["X-Requested-With"] = "XMLHttpRequest";
-      headers["Referer"] = customReferer || "https://portale.fitet.org/risultati/new_rank/testaclassifica_auto.php?ID_CLASS=248&ID=1&PASS=20";
+      headers["Referer"] = customReferer || "https://portale.fitet.org/risultati/new_rank/testaclassifica_auto.php?ID_CLASS=249&ID=1&PASS=20";
     }
     return this.executeUpstreamRequest(url, { headers });
   }
@@ -499,9 +499,10 @@ ${customReferer || "default"}`
   /**
    * Endpoint 4: Scheda Singolo Atleta (Ranking & Storico Punti)
    */
-  static async fetchSchedaAtleta(atletaId, idClass = 248) {
+  static async fetchSchedaAtleta(atletaId, idClass = 249) {
     const url = `${BASE_URL}/risultati/new_rank/dettaglioatleta_unica.php?ATLETA=${atletaId}&ID_CLASS=${idClass}&ZU=1&AVVERSARIO=0`;
-    return this.fetchHtml(url, true);
+    const referer = `${BASE_URL}/risultati/new_rank/testaclassifica_auto.php?ID_CLASS=${idClass}&ID=1&PASS=20`;
+    return this.fetchHtml(url, true, referer);
   }
   /**
    * Autocomplete search for athletes
@@ -578,7 +579,7 @@ ${customReferer || "default"}`
    * Ricerca atleti tramite il form ufficiale "scelta_atleta.php".
    * ATLETA viene usato da FITeT per escludere l'atleta già selezionato.
    */
-  static async fetchSceltaAtleta(query, excludeId = "0", idClass = 248) {
+  static async fetchSceltaAtleta(query, excludeId = "0", idClass = 249) {
     const url = `${BASE_URL}/risultati/new_rank/scelta_atleta.php`;
     return this.postForm(
       url,
@@ -4572,7 +4573,7 @@ async function notifyRankingChangeIfNeeded(idClass) {
 }
 
 // server/services/rankingClassService.ts
-var DEFAULT_ID_CLASS = 248;
+var DEFAULT_ID_CLASS = 249;
 async function getLatestIdClass(forceRefresh = false, notifyOnChange = true) {
   const cacheKey = "latest_ranking_id_class";
   if (!forceRefresh) {
@@ -4582,7 +4583,7 @@ async function getLatestIdClass(forceRefresh = false, notifyOnChange = true) {
     }
   }
   try {
-    const html = await FitetClient.fetchHtml("https://portale.fitet.org/menu.php");
+    const html = forceRefresh ? await withFitetCacheBypass(() => FitetClient.fetchHtml("https://portale.fitet.org/menu.php")) : await FitetClient.fetchHtml("https://portale.fitet.org/menu.php");
     const match = html.match(/testaclassifica_auto\.php\?ID_CLASS=(\d+)/i);
     if (match && match[1]) {
       const detected = parseInt(match[1], 10);
@@ -6097,10 +6098,10 @@ var societyService = {
     return result.stagione;
   },
   async detectFromAthlete(atletaId, anno = DEFAULT_ANNO) {
-    let athlete = cacheService.get(`atleta_${atletaId}`);
+    const idClass = await getLatestIdClass(false, false);
+    let athlete = cacheService.get(`atleta_${atletaId}_c${idClass}`);
     if (!athlete) {
       try {
-        const idClass = await getLatestIdClass(false, false);
         const html = await FitetClient.fetchSchedaAtleta(atletaId, idClass);
         athlete = parseDettaglioAtleta(html, atletaId);
       } catch (err) {
@@ -6568,13 +6569,12 @@ function parseHeadToHead(html, atleta1Id, atleta2Id, fallbackAtleta1Nome, fallba
 
 // server/services/headToHeadService.ts
 var TTL_HEAD_TO_HEAD = 24 * 60 * 60 * 1e3;
-var DEFAULT_ID_CLASS2 = 248;
 var HeadToHeadService = class {
   /**
    * Recupera il confronto diretto (Testa a Testa) tra due atleti
    * Supporta sia ID federali che nomi atleti (risolti automaticamente)
    */
-  async getHeadToHead(atleta1, atleta2, idClass = DEFAULT_ID_CLASS2) {
+  async getHeadToHead(atleta1, atleta2, idClass = DEFAULT_ID_CLASS) {
     let id1 = atleta1.trim();
     let id2 = atleta2.trim();
     let name1 = "";
@@ -6620,7 +6620,7 @@ var HeadToHeadService = class {
    * Arricchisce gli incontri ranking (soprattutto gare di torneo)
    * incrociando i risultati dei set dal Testa a Testa
    */
-  async enrichRankingMatches(atletaId, partite, idClass = DEFAULT_ID_CLASS2) {
+  async enrichRankingMatches(atletaId, partite, idClass = DEFAULT_ID_CLASS) {
     if (!partite) return partite;
     const neededOpponents = /* @__PURE__ */ new Map();
     if (Array.isArray(partite.tornei)) {
@@ -11833,7 +11833,8 @@ app.get("/api/ranking", async (req, res) => {
     } else {
       url = `https://portale.fitet.org/risultati/new_rank/ranking_unica.php?SESSO=${sesso}&ID_CLASS=${idClass}&ZU=1&TIPO=${tipo}&SETT=${sett}&page=${page}&S=${s}&FQ=${fq}&G=${g}&V=${v}${pParam}`;
     }
-    const html = await FitetClient.fetchHtml(url, true);
+    const referer = `https://portale.fitet.org/risultati/new_rank/testaclassifica_auto.php?ID_CLASS=${idClass}&ID=1&PASS=20`;
+    const html = await FitetClient.fetchHtml(url, true, referer);
     const result = parseRankingHtml(html, sesso, page, comitId, catDef?.key || categoryKey || "generale");
     cacheService.set(cacheKey, result, 60 * 60 * 1e3);
     res.json(result);
@@ -12102,7 +12103,7 @@ app.get("/api/tornei/dettaglio", async (req, res) => {
     res.status(500).json({ error: "Errore nel recupero dei dettagli del torneo", details: error.message });
   }
 });
-async function resolveSingleIscrittoCurrentPoints(item) {
+async function resolveSingleIscrittoCurrentPoints(item, idClass) {
   const rawName = (item.nome || "").trim();
   if (!rawName) return { atletaId: null, puntiClassificaAttuale: null };
   const primaryName = rawName.includes("/") ? rawName.split("/")[0].trim() : rawName;
@@ -12113,12 +12114,13 @@ async function resolveSingleIscrittoCurrentPoints(item) {
   if (!atletaId) {
     return { atletaId: null, puntiClassificaAttuale: null };
   }
-  const ptsCacheKey = `atleta_pts_${atletaId}`;
+  const resolvedIdClass = idClass ?? await getLatestIdClass(false, false);
+  const ptsCacheKey = `atleta_pts_${atletaId}_c${resolvedIdClass}`;
   const cachedPts = cacheService.get(ptsCacheKey);
   if (typeof cachedPts === "number" && cachedPts > 0) {
     return { atletaId, puntiClassificaAttuale: cachedPts };
   }
-  const cachedAtleta = cacheService.get(`atleta_${atletaId}`);
+  const cachedAtleta = cacheService.get(`atleta_${atletaId}_c${resolvedIdClass}`);
   if (cachedAtleta) {
     const storico = cachedAtleta.storicoClassifica || [];
     const lastSnap = storico.length > 0 ? storico[storico.length - 1] : null;
@@ -12129,7 +12131,7 @@ async function resolveSingleIscrittoCurrentPoints(item) {
     }
   }
   try {
-    const html = await FitetClient.fetchSchedaAtleta(atletaId);
+    const html = await FitetClient.fetchSchedaAtleta(atletaId, resolvedIdClass);
     const parsed = parseDettaglioAtleta(html, atletaId);
     const storico = parsed.storicoClassifica || [];
     const lastSnap = storico.length > 0 ? storico[storico.length - 1] : null;
@@ -12145,12 +12147,13 @@ async function resolveSingleIscrittoCurrentPoints(item) {
 }
 async function enrichIscrittiWithCurrentRankingPoints(iscritti, timeBudgetMs = 2800, concurrency = 12) {
   if (!iscritti || iscritti.length === 0) return;
+  const idClass = await getLatestIdClass(false, false);
   const pendingIndices = [];
   for (let i = 0; i < iscritti.length; i++) {
     const item = iscritti[i];
     if (item.puntiClassificaAttuale && item.puntiClassificaAttuale > 0) continue;
     if (item.atletaId) {
-      const cachedPts = cacheService.get(`atleta_pts_${item.atletaId}`);
+      const cachedPts = cacheService.get(`atleta_pts_${item.atletaId}_c${idClass}`);
       if (typeof cachedPts === "number" && cachedPts > 0) {
         item.puntiClassificaAttuale = cachedPts;
         continue;
@@ -12165,7 +12168,7 @@ async function enrichIscrittiWithCurrentRankingPoints(iscritti, timeBudgetMs = 2
       while (cursor < pendingIndices.length) {
         const idx = pendingIndices[cursor++];
         const target = iscritti[idx];
-        const resolved = await resolveSingleIscrittoCurrentPoints(target);
+        const resolved = await resolveSingleIscrittoCurrentPoints(target, idClass);
         if (resolved.atletaId) target.atletaId = resolved.atletaId;
         if (resolved.puntiClassificaAttuale !== null) {
           target.puntiClassificaAttuale = resolved.puntiClassificaAttuale;
@@ -12414,7 +12417,8 @@ app.get("/api/atleta/:id", async (req, res) => {
       return res.status(404).json({ error: `Impossibile risolvere ID federale per "${cleanName}"` });
     }
   }
-  const cacheKey = `atleta_${id}`;
+  let resolvedIdClass = await getLatestIdClass(forceRefresh);
+  const cacheKey = `atleta_${id}_c${resolvedIdClass}`;
   try {
     if (!forceRefresh) {
       const cached = cacheService.get(cacheKey);
@@ -12458,7 +12462,6 @@ app.get("/api/atleta/:id", async (req, res) => {
         return res.json(cached);
       }
     }
-    let resolvedIdClass = await getLatestIdClass();
     const html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
     let partiteRanking = void 0;
     let iframeUrl = extractRankingIframeUrl(html);
@@ -12858,7 +12861,9 @@ app.get("/api/atleta-campionato-partite", async (req, res) => {
       atletaId = resolved;
     }
   }
-  const cachedAtleta = cacheService.get(`atleta_${atletaId}`);
+  const latestIdClass = await getLatestIdClass(false, false);
+  const atletaCacheKey = `atleta_${atletaId}_c${latestIdClass}`;
+  const cachedAtleta = cacheService.get(atletaCacheKey);
   if (!atletaNome && cachedAtleta?.anagrafica?.nome) {
     atletaNome = cachedAtleta.anagrafica.nome;
   }
@@ -12905,7 +12910,7 @@ app.get("/api/atleta-campionato-partite", async (req, res) => {
         };
         cachedAtleta.campionatoAttuale = campEntry;
         cachedAtleta.campionatiGiocati = [campEntry];
-        cacheService.set(`atleta_${atletaId}`, cachedAtleta, TTL_ATLETA);
+        cacheService.set(atletaCacheKey, cachedAtleta, TTL_ATLETA);
       }
     } else {
       return res.json({ matches: [], squadra: null });
@@ -13152,7 +13157,8 @@ app.post("/api/push/subscribe", async (req, res) => {
       parsedCamIds.unshift(primaryCamId);
     }
     if (playerId && parsedCamIds.length === 0) {
-      const cachedAthlete = cacheService.get(`atleta_${playerId}`);
+      const latestIdClass = await getLatestIdClass(false, false);
+      const cachedAthlete = cacheService.get(`atleta_${playerId}_c${latestIdClass}`);
       if (cachedAthlete?.campionatiGiocati?.length) {
         for (const c of cachedAthlete.campionatiGiocati) {
           if (c.camId && !parsedCamIds.includes(c.camId)) {
@@ -13423,12 +13429,12 @@ app.get("/api/videos", async (req, res) => {
   }
 });
 async function getOrFetchAthlete(id) {
-  const cacheKey = `atleta_${id}`;
+  const resolvedIdClass = await getLatestIdClass(false, false);
+  const cacheKey = `atleta_${id}_c${resolvedIdClass}`;
   const cached = cacheService.get(cacheKey);
   const isHollow = !cached || !cached.anagrafica || cached.anagrafica.nome?.startsWith("Atleta ") || cached.anagrafica.punti === 0 && (!cached.storicoClassifica || cached.storicoClassifica.length === 0);
   if (cached && !isHollow) return cached;
   try {
-    let resolvedIdClass = await getLatestIdClass();
     const html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
     let partiteRanking = void 0;
     let iframeUrl = extractRankingIframeUrl(html);
