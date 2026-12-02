@@ -6,6 +6,7 @@ import {
   ChampionshipItem,
   DettaglioSquadra,
   AthleteSearchResult,
+  AthleteHomonymCandidate,
   AtletaCampionatoPartiteResponse,
   HeadToHeadData,
   RankingPageResult,
@@ -29,9 +30,34 @@ const DEFAULT_TIMEOUT_MS = 6500; // 6.5s timeout: crucial for basement gyms with
 export class NotFoundApiError extends Error {
   readonly status = 404;
   readonly notFound = true;
-  constructor(message = 'Risorsa non trovata') {
+  readonly homonyms: AthleteHomonymCandidate[];
+  readonly query?: string;
+  constructor(
+    message = 'Risorsa non trovata',
+    homonyms: AthleteHomonymCandidate[] = [],
+    query?: string
+  ) {
     super(message);
     this.name = 'NotFoundApiError';
+    this.homonyms = homonyms;
+    this.query = query;
+  }
+}
+
+export class AmbiguousAthleteApiError extends Error {
+  readonly status = 409;
+  readonly ambiguous = true;
+  readonly query: string;
+  readonly candidates: AthleteHomonymCandidate[];
+  constructor(
+    message = 'Trovati più atleti con lo stesso nominativo',
+    query = '',
+    candidates: AthleteHomonymCandidate[] = []
+  ) {
+    super(message);
+    this.name = 'AmbiguousAthleteApiError';
+    this.query = query;
+    this.candidates = candidates;
   }
 }
 
@@ -164,15 +190,34 @@ async function fetchWithVenueFallback<T>(
         return data;
       }
 
-      if (res.status === 404) {
-        let errMessage = 'Risorsa non trovata';
+      if (res.status === 409) {
+        let errMessage = 'Trovati più atleti con lo stesso nominativo';
+        let query = '';
+        let candidates: AthleteHomonymCandidate[] = [];
         try {
           const errData = await res.json();
           if (errData?.error) errMessage = String(errData.error);
+          if (errData?.query) query = String(errData.query);
+          if (Array.isArray(errData?.candidates)) candidates = errData.candidates;
         } catch {
           // ignore invalid json
         }
-        throw new NotFoundApiError(errMessage);
+        throw new AmbiguousAthleteApiError(errMessage, query, candidates);
+      }
+
+      if (res.status === 404) {
+        let errMessage = 'Risorsa non trovata';
+        let homonyms: AthleteHomonymCandidate[] = [];
+        let query: string | undefined;
+        try {
+          const errData = await res.json();
+          if (errData?.error) errMessage = String(errData.error);
+          if (Array.isArray(errData?.homonyms)) homonyms = errData.homonyms;
+          if (errData?.query) query = String(errData.query);
+        } catch {
+          // ignore invalid json
+        }
+        throw new NotFoundApiError(errMessage, homonyms, query);
       }
 
       // Se il server ha restituito errore (es. 500, 502, 504 gateway timeout tipico del proxy FITeT)
@@ -180,7 +225,14 @@ async function fetchWithVenueFallback<T>(
     } catch (err: any) {
       clearTimeout(timeoutId);
 
-      if (err instanceof NotFoundApiError || err?.notFound || err?.status === 404) {
+      if (
+        err instanceof AmbiguousAthleteApiError ||
+        err?.ambiguous ||
+        err?.status === 409 ||
+        err instanceof NotFoundApiError ||
+        err?.notFound ||
+        err?.status === 404
+      ) {
         throw err;
       }
 
@@ -254,8 +306,22 @@ export async function fetchDashboard(cam: number, anno = 41, refresh = false): P
   );
 }
 
-export async function fetchAtleta(id: string, refresh = false): Promise<DettaglioAtleta> {
-  const cacheKey = `atleta_${id}`;
+export interface FetchAtletaOptions {
+  name?: string | null;
+  camId?: string | null;
+  societa?: string | null;
+  regione?: string | null;
+}
+
+export async function fetchAtleta(
+  id: string,
+  refresh = false,
+  options?: FetchAtletaOptions
+): Promise<DettaglioAtleta> {
+  const isNumeric = /^\d+$/.test(id.trim());
+  const cacheKey = isNumeric
+    ? `atleta_${id}`
+    : `atleta_${id}_${options?.camId || ''}`;
   let forceRefresh = refresh;
   if (!forceRefresh) {
     const cached = getVenueCache<DettaglioAtleta>(cacheKey);
@@ -264,13 +330,24 @@ export async function fetchAtleta(id: string, refresh = false): Promise<Dettagli
       forceRefresh = true;
     }
   }
-  const url = `${API_BASE}/atleta/${encodeURIComponent(id)}${forceRefresh ? '?refresh=true' : ''}`;
+
+  const params = new URLSearchParams();
+  if (forceRefresh) params.set('refresh', 'true');
+  if (options?.name) params.set('name', options.name);
+  if (options?.camId) params.set('camId', options.camId);
+  if (options?.societa) params.set('societa', options.societa);
+  if (options?.regione) params.set('regione', options.regione);
+
+  const qs = params.toString();
+  const url = `${API_BASE}/atleta/${encodeURIComponent(id)}${qs ? `?${qs}` : ''}`;
+  const timeoutMs = isNumeric ? DEFAULT_TIMEOUT_MS : 11000;
+
   return fetchWithVenueFallback<DettaglioAtleta>(
     url,
     cacheKey,
     'atleta',
     `Atleta #${id}`,
-    DEFAULT_TIMEOUT_MS,
+    timeoutMs,
     forceRefresh,
     FRESH_TTL_MS.atleta
   );

@@ -421,6 +421,20 @@ export interface DashboardData {
   championship: ChampionshipInfo;
 }
 
+export interface AthleteHomonymCandidate {
+  id: string;
+  nome: string;
+  dataNascita?: string | null;
+  tessera?: string | null;
+  societa?: string | null;
+  regione?: string | null;
+  categoria?: string | null;
+  punti?: number | null;
+  stato?: string | null;
+  fotoUrl: string;
+  isActive: boolean;
+}
+
 export interface AthleteSearchResult {
   id: string;
   value: string;
@@ -428,6 +442,11 @@ export interface AthleteSearchResult {
   dataNascita?: string | null;
   tessera?: string | null;
   fotoUrl?: string | null;
+  societa?: string | null;
+  regione?: string | null;
+  categoria?: string | null;
+  punti?: number | null;
+  isActive?: boolean;
 }
 
 export interface PartitaCampionatoAtleta {
