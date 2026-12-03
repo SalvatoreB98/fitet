@@ -10,7 +10,7 @@ import fs6 from "fs";
 import { AsyncLocalStorage } from "async_hooks";
 import { createHash } from "crypto";
 import { Agent } from "undici";
-import { createClient } from "@supabase/supabase-js";
+import { createClient as createClient2 } from "@supabase/supabase-js";
 
 // server/services/cacheService.ts
 import fs from "fs";
@@ -160,13 +160,15 @@ var CacheService = class {
   }
   clear() {
     this.memoryCache.clear();
-    if (fs.existsSync(this.cacheDir)) {
-      const files = fs.readdirSync(this.cacheDir);
-      for (const file of files) {
-        if (file.endsWith(".json")) {
-          try {
-            fs.unlinkSync(path2.join(this.cacheDir, file));
-          } catch {
+    for (const dir of [this.cacheDir, this.legacyCacheDir]) {
+      if (fs.existsSync(dir)) {
+        const files = fs.readdirSync(dir);
+        for (const file of files) {
+          if (file.endsWith(".json") && file !== "athlete_mapping.json") {
+            try {
+              fs.unlinkSync(path2.join(dir, file));
+            } catch {
+            }
           }
         }
       }
@@ -174,6 +176,103 @@ var CacheService = class {
   }
 };
 var cacheService = new CacheService();
+
+// server/services/cacheVersionService.ts
+import { createClient } from "@supabase/supabase-js";
+var CACHE_VERSION_STATE_KEY = "app_cache_version";
+var MEMORY_TTL_MS = 60 * 1e3;
+var supabaseClient;
+function getSupabaseClient() {
+  if (supabaseClient !== void 0) return supabaseClient;
+  const url = process.env.SUPABASE_URL;
+  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
+  if (!url || !key) {
+    supabaseClient = null;
+    return null;
+  }
+  supabaseClient = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false }
+  });
+  return supabaseClient;
+}
+var cachedState = null;
+var cachedAtMs = 0;
+async function getAppCacheInvalidatedBeforeMs() {
+  const state = await getAppCacheVersion(false);
+  const parsed = Date.parse(state.updatedAt);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+function getDefaultState() {
+  return {
+    version: "1",
+    updatedAt: (/* @__PURE__ */ new Date(0)).toISOString(),
+    reason: "init"
+  };
+}
+async function getAppCacheVersion(forceRefresh = false) {
+  if (!forceRefresh && cachedState && Date.now() - cachedAtMs < MEMORY_TTL_MS) {
+    return cachedState;
+  }
+  const supabase = getSupabaseClient();
+  if (!supabase) {
+    if (!cachedState) {
+      cachedState = getDefaultState();
+      cachedAtMs = Date.now();
+    }
+    return cachedState;
+  }
+  try {
+    const { data, error } = await supabase.from("push_state").select("value, updated_at").eq("key", CACHE_VERSION_STATE_KEY).maybeSingle();
+    if (!error && data?.value) {
+      const parsed = JSON.parse(data.value);
+      if (parsed?.version) {
+        cachedState = {
+          version: String(parsed.version),
+          updatedAt: parsed.updatedAt || data.updated_at || (/* @__PURE__ */ new Date()).toISOString(),
+          reason: parsed.reason
+        };
+        cachedAtMs = Date.now();
+        return cachedState;
+      }
+    }
+  } catch (err) {
+    console.warn("[CacheVersion] Errore lettura versione cache da Supabase:", err);
+  }
+  if (!cachedState) {
+    cachedState = getDefaultState();
+  }
+  cachedAtMs = Date.now();
+  return cachedState;
+}
+async function bumpAppCacheVersion(reason = "manual") {
+  const now = /* @__PURE__ */ new Date();
+  const nextState = {
+    version: String(now.getTime()),
+    updatedAt: now.toISOString(),
+    reason
+  };
+  cachedState = nextState;
+  cachedAtMs = Date.now();
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      const { error } = await supabase.from("push_state").upsert(
+        {
+          key: CACHE_VERSION_STATE_KEY,
+          value: JSON.stringify(nextState),
+          updated_at: nextState.updatedAt
+        },
+        { onConflict: "key" }
+      );
+      if (error) {
+        console.warn("[CacheVersion] Errore salvataggio versione cache su Supabase:", error.message);
+      }
+    } catch (err) {
+      console.warn("[CacheVersion] Eccezione salvataggio versione cache su Supabase:", err);
+    }
+  }
+  return nextState;
+}
 
 // server/services/fitetClient.ts
 var BASE_URL = "https://portale.fitet.org";
@@ -220,19 +319,19 @@ function isTransientUpstreamError(err) {
   const msg = String(err?.message || "");
   return code === "UND_ERR_CONNECT_TIMEOUT" || code === "UND_ERR_SOCKET" || code === "ECONNRESET" || code === "ETIMEDOUT" || code === "EAI_AGAIN" || name === "AbortError" || msg.includes("Connect Timeout Error") || msg.includes("FITeT HTTP error: 502") || msg.includes("FITeT HTTP error: 503") || msg.includes("FITeT HTTP error: 504");
 }
-var supabaseClient;
-function getSupabaseClient() {
-  if (supabaseClient !== void 0) return supabaseClient;
+var supabaseClient2;
+function getSupabaseClient2() {
+  if (supabaseClient2 !== void 0) return supabaseClient2;
   const url = process.env.SUPABASE_URL;
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
   if (!url || !key) {
-    supabaseClient = null;
+    supabaseClient2 = null;
     return null;
   }
-  supabaseClient = createClient(url, key, {
+  supabaseClient2 = createClient2(url, key, {
     auth: { persistSession: false, autoRefreshToken: false }
   });
-  return supabaseClient;
+  return supabaseClient2;
 }
 var DEFAULT_HEADERS = {
   "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
@@ -289,11 +388,20 @@ function shouldPersistInSupabase(url) {
   return !normalized.includes("ajax.php") && !normalized.includes("scelta_atleta");
 }
 async function getSupabaseCachedHtml(cacheKey) {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient2();
   if (!supabase) return null;
   try {
-    const { data, error } = await supabase.from("push_state").select("value").eq("key", `${SUPABASE_CACHE_PREFIX}${cacheKey}`).maybeSingle();
+    const [{ data, error }, invalidatedBeforeMs] = await Promise.all([
+      supabase.from("push_state").select("value, updated_at").eq("key", `${SUPABASE_CACHE_PREFIX}${cacheKey}`).maybeSingle(),
+      getAppCacheInvalidatedBeforeMs()
+    ]);
     if (error || !data?.value) return null;
+    if (invalidatedBeforeMs > 0 && data.updated_at) {
+      const rowUpdatedMs = Date.parse(data.updated_at);
+      if (Number.isFinite(rowUpdatedMs) && rowUpdatedMs < invalidatedBeforeMs) {
+        return null;
+      }
+    }
     const parsed = JSON.parse(data.value);
     if (typeof parsed?.html !== "string" || typeof parsed?.expiresAt !== "number") {
       return null;
@@ -309,7 +417,7 @@ async function getSupabaseCachedHtml(cacheKey) {
   }
 }
 async function setSupabaseCachedHtml(cacheKey, html, ttlMs) {
-  const supabase = getSupabaseClient();
+  const supabase = getSupabaseClient2();
   if (!supabase || !html) return;
   try {
     const payload = JSON.stringify({
@@ -326,6 +434,53 @@ async function setSupabaseCachedHtml(cacheKey, html, ttlMs) {
     );
   } catch {
   }
+}
+async function clearSupabaseUpstreamCache(maxDurationMs = 7500) {
+  const supabase = getSupabaseClient2();
+  if (!supabase) {
+    return { deleted: 0, configured: false, timedOut: false };
+  }
+  let totalDeleted = 0;
+  const chunkSize = 80;
+  const fetchSize = chunkSize * 3;
+  const deadline = Date.now() + maxDurationMs;
+  let timedOut = false;
+  try {
+    while (true) {
+      if (Date.now() >= deadline) {
+        timedOut = true;
+        break;
+      }
+      const { data: rows, error: selectErr } = await supabase.from("push_state").select("key").like("key", `${SUPABASE_CACHE_PREFIX}%`).limit(fetchSize);
+      if (selectErr) {
+        console.warn("[FitetClient] Errore lettura chiavi fitet_cache su Supabase:", selectErr.message);
+        break;
+      }
+      const keys = (rows || []).map((r) => r.key).filter(Boolean);
+      if (keys.length === 0) break;
+      const chunks = [];
+      for (let i = 0; i < keys.length; i += chunkSize) {
+        chunks.push(keys.slice(i, i + chunkSize));
+      }
+      const results = await Promise.all(
+        chunks.map(async (chunk) => {
+          const { error: deleteErr } = await supabase.from("push_state").delete().in("key", chunk);
+          if (deleteErr) {
+            console.warn("[FitetClient] Errore cancellazione batch fitet_cache su Supabase:", deleteErr.message);
+            return 0;
+          }
+          return chunk.length;
+        })
+      );
+      const roundDeleted = results.reduce((sum, n) => sum + n, 0);
+      totalDeleted += roundDeleted;
+      if (roundDeleted === 0 || keys.length < fetchSize) break;
+    }
+  } catch (err) {
+    console.warn("[FitetClient] Eccezione durante pulizia cache Supabase:", err);
+  }
+  inFlightFetches.clear();
+  return { deleted: totalDeleted, configured: true, timedOut };
 }
 async function withUpstreamCache(cacheKey, url, loader, forceBypass = false) {
   const bypassed = forceBypass || isCacheBypassed();
@@ -445,7 +600,7 @@ var FitetClient = class {
     };
     if (isAjax) {
       headers["X-Requested-With"] = "XMLHttpRequest";
-      headers["Referer"] = customReferer || "https://portale.fitet.org/risultati/new_rank/testaclassifica_auto.php?ID_CLASS=248&ID=1&PASS=20";
+      headers["Referer"] = customReferer || "https://portale.fitet.org/risultati/new_rank/testaclassifica_auto.php?ID_CLASS=249&ID=1&PASS=20";
     }
     return this.executeUpstreamRequest(url, { headers });
   }
@@ -502,9 +657,10 @@ ${customReferer || "default"}`
   /**
    * Endpoint 4: Scheda Singolo Atleta (Ranking & Storico Punti)
    */
-  static async fetchSchedaAtleta(atletaId, idClass = 248) {
+  static async fetchSchedaAtleta(atletaId, idClass = 249) {
     const url = `${BASE_URL}/risultati/new_rank/dettaglioatleta_unica.php?ATLETA=${atletaId}&ID_CLASS=${idClass}&ZU=1&AVVERSARIO=0`;
-    return this.fetchHtml(url, true);
+    const referer = `${BASE_URL}/risultati/new_rank/testaclassifica_auto.php?ID_CLASS=${idClass}&ID=1&PASS=20`;
+    return this.fetchHtml(url, true, referer);
   }
   /**
    * Autocomplete search for athletes
@@ -581,7 +737,7 @@ ${customReferer || "default"}`
    * Ricerca atleti tramite il form ufficiale "scelta_atleta.php".
    * ATLETA viene usato da FITeT per escludere l'atleta già selezionato.
    */
-  static async fetchSceltaAtleta(query, excludeId = "0", idClass = 248) {
+  static async fetchSceltaAtleta(query, excludeId = "0", idClass = 249) {
     const url = `${BASE_URL}/risultati/new_rank/scelta_atleta.php`;
     return this.postForm(
       url,
@@ -611,7 +767,7 @@ ${customReferer || "default"}`
 };
 
 // server/services/viewsService.ts
-import { createClient as createClient2 } from "@supabase/supabase-js";
+import { createClient as createClient3 } from "@supabase/supabase-js";
 import dotenv from "dotenv";
 dotenv.config();
 var ViewsService = class {
@@ -634,7 +790,7 @@ var ViewsService = class {
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
     if (url && key) {
       try {
-        this.supabase = createClient2(url, key, {
+        this.supabase = createClient3(url, key, {
           auth: {
             persistSession: false,
             autoRefreshToken: false
@@ -716,12 +872,12 @@ var ViewsService = class {
 var viewsService = new ViewsService();
 
 // server/services/analyticsService.ts
-import { createClient as createClient4 } from "@supabase/supabase-js";
+import { createClient as createClient5 } from "@supabase/supabase-js";
 import crypto from "crypto";
 import dotenv3 from "dotenv";
 
 // server/services/trafficSourceService.ts
-import { createClient as createClient3 } from "@supabase/supabase-js";
+import { createClient as createClient4 } from "@supabase/supabase-js";
 import dotenv2 from "dotenv";
 dotenv2.config();
 var MAX_SOURCE_LEN = 100;
@@ -768,7 +924,7 @@ var TrafficSourceService = class {
     const url = process.env.SUPABASE_URL;
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
     if (url && key) {
-      this.client = createClient3(url, key, {
+      this.client = createClient4(url, key, {
         auth: { persistSession: false, autoRefreshToken: false }
       });
     }
@@ -987,7 +1143,7 @@ var AnalyticsService = class {
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
     if (url && key) {
       try {
-        this.supabase = createClient4(url, key, {
+        this.supabase = createClient5(url, key, {
           auth: {
             persistSession: false,
             autoRefreshToken: false
@@ -2109,6 +2265,35 @@ function renderAnalyticsAdminHtml() {
       gap: 8px;
       flex-wrap: wrap;
     }
+    .range-btn.danger-btn {
+      border-color: rgba(239, 68, 68, 0.38);
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.08);
+    }
+    .range-btn.danger-btn:hover:not(:disabled) {
+      border-color: rgba(239, 68, 68, 0.7);
+      color: #fecaca;
+      background: rgba(239, 68, 68, 0.16);
+    }
+    .range-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .cache-banner {
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #6ee7b7;
+      padding: 10px 14px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      font-size: 0.82rem;
+      display: none;
+    }
+    .cache-banner.is-error {
+      background: rgba(239, 68, 68, 0.1);
+      border-color: rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+    }
     .schedule-chip {
       font-size: 0.7rem;
       font-weight: 500;
@@ -2145,10 +2330,12 @@ function renderAnalyticsAdminHtml() {
         <button class="range-btn active" data-days="30" id="btn30">Dal 4 Nov</button>
         <button class="range-btn" data-days="7" id="btn7">Ultimi 7 giorni</button>
         <button class="range-btn" id="btnRefresh">Aggiorna</button>
+        <button class="range-btn danger-btn" id="btnClearCache" title="Svuota cache server, Supabase e forza il refresh di localStorage/sessionStorage dei client">Svuota cache</button>
       </div>
     </div>
 
     <div class="warn-banner" id="configWarn"></div>
+    <div class="cache-banner" id="cacheStatusBanner"></div>
 
     <div class="card main-card">
       <div class="metric-tabs">
@@ -2899,6 +3086,47 @@ function renderAnalyticsAdminHtml() {
     document.getElementById('btn30').addEventListener('click', () => loadAnalytics(30));
     document.getElementById('btnRefresh').addEventListener('click', () => loadAnalytics(currentDays));
 
+    document.getElementById('btnClearCache').addEventListener('click', async () => {
+      const ok = window.confirm(
+        'Svuotare TUTTA la cache (Server RAM/disco + Supabase HTML + flag di aggiornamento localStorage/sessionStorage per tutti gli utenti)?'
+      );
+      if (!ok) return;
+
+      const btn = document.getElementById('btnClearCache');
+      const banner = document.getElementById('cacheStatusBanner');
+      btn.disabled = true;
+      btn.textContent = 'Svuotamento...';
+      banner.style.display = 'none';
+      banner.classList.remove('is-error');
+
+      try {
+        const res = await fetch('/api/admin/clear-cache', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: 'Aggiornamento classifiche da Admin' }),
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || ('HTTP ' + res.status));
+        }
+        const supaCount = Number(data.supabaseDeleted || 0).toLocaleString('it-IT');
+        const ver = data.cacheVersion && data.cacheVersion.version ? data.cacheVersion.version : '-';
+        banner.textContent =
+          'Cache svuotata con successo! Rimosse ' + supaCount +
+          ' voci HTML da Supabase, pulita cache server e aggiornato il flag client (v.' + ver +
+          '): al prossimo accesso tutti i browser aggiorneranno localStorage e sessionStorage.';
+        banner.style.display = 'block';
+      } catch (err) {
+        banner.textContent = 'Errore svuotamento cache: ' + (err && err.message ? err.message : String(err));
+        banner.classList.add('is-error');
+        banner.style.display = 'block';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Svuota cache';
+      }
+    });
+
     document.querySelectorAll('[data-schedule-metric]').forEach((btn) => {
       btn.addEventListener('click', () => {
         activeScheduleMetric = btn.dataset.scheduleMetric || 'pages';
@@ -2915,7 +3143,958 @@ function renderAnalyticsAdminHtml() {
 // server/services/athleteResolver.ts
 import fs2 from "fs";
 import path3 from "path";
+import * as cheerio2 from "cheerio";
+
+// server/services/pushService.ts
+import webpush from "web-push";
+import { createClient as createClient6 } from "@supabase/supabase-js";
+import dotenv4 from "dotenv";
+dotenv4.config();
+var SUBSCRIPTION_CONTEXTS_STATE_KEY = "push_subscription_contexts";
+var PushService = class {
+  supabase = null;
+  vapidConfigured = false;
+  publicKey = null;
+  privateKey = null;
+  subject = "mailto:noreply@portale-risultati-tt.it";
+  constructor() {
+    this.initSupabase();
+    this.initVapid();
+  }
+  initSupabase() {
+    const url = process.env.SUPABASE_URL;
+    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
+    if (!url || !key) {
+      console.warn(
+        "\u26A0\uFE0F [PushService] SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY non configurate: le notifiche push non saranno salvate."
+      );
+      return;
+    }
+    try {
+      this.supabase = createClient6(url, key, {
+        auth: {
+          persistSession: false,
+          autoRefreshToken: false
+        }
+      });
+      console.log("\u2705 [PushService] Supabase connesso.");
+    } catch (err) {
+      console.error("\u274C [PushService] Errore inizializzazione Supabase:", err);
+      this.supabase = null;
+    }
+  }
+  initVapid() {
+    const publicKey = process.env.VAPID_PUBLIC_KEY;
+    const privateKey = process.env.VAPID_PRIVATE_KEY;
+    const subject = process.env.VAPID_SUBJECT || this.subject;
+    if (!publicKey || !privateKey) {
+      console.warn(
+        "\u26A0\uFE0F [PushService] VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY non configurate: impossibile inviare push."
+      );
+      return;
+    }
+    try {
+      webpush.setVapidDetails(subject, publicKey, privateKey);
+      this.publicKey = publicKey;
+      this.privateKey = privateKey;
+      this.subject = subject;
+      this.vapidConfigured = true;
+      console.log("\u2705 [PushService] VAPID configurato.");
+    } catch (err) {
+      console.error("\u274C [PushService] Errore configurazione VAPID:", err);
+    }
+  }
+  isVapidConfigured() {
+    return this.vapidConfigured;
+  }
+  isSupabaseConfigured() {
+    return this.supabase !== null;
+  }
+  isReady() {
+    return this.vapidConfigured && this.supabase !== null;
+  }
+  getPublicKey() {
+    return this.publicKey;
+  }
+  isValidEndpoint(endpoint) {
+    try {
+      const parsed = new URL(endpoint);
+      return parsed.protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+  /**
+   * Salva (o aggiorna) una subscription. L'endpoint è la chiave naturale del dispositivo.
+   */
+  async saveSubscription(payload, userAgent) {
+    if (!this.supabase) {
+      throw new Error("Database push non configurato (SUPABASE_SERVICE_ROLE_KEY mancante).");
+    }
+    if (!payload?.endpoint || !this.isValidEndpoint(payload.endpoint)) {
+      throw new Error("Endpoint push non valido.");
+    }
+    if (!payload.keys?.p256dh || !payload.keys?.auth) {
+      throw new Error("Chiavi push (p256dh/auth) mancanti.");
+    }
+    const now = (/* @__PURE__ */ new Date()).toISOString();
+    const { data, error } = await this.supabase.from("push_subscriptions").upsert(
+      {
+        endpoint: payload.endpoint,
+        p256dh: payload.keys.p256dh,
+        auth: payload.keys.auth,
+        user_agent: userAgent || null,
+        is_active: true,
+        last_seen_at: now,
+        updated_at: now
+      },
+      { onConflict: "endpoint" }
+    ).select("*").single();
+    if (error) {
+      throw new Error(`Salvataggio subscription fallito: ${error.message}`);
+    }
+    return data;
+  }
+  async removeSubscription(endpoint) {
+    if (!this.supabase) return;
+    if (!endpoint) return;
+    const { error } = await this.supabase.from("push_subscriptions").delete().eq("endpoint", endpoint);
+    if (error) {
+      console.error("[PushService] Errore rimozione subscription:", error.message);
+    }
+    await this.removeSubscriptionContext(endpoint).catch(() => void 0);
+  }
+  // ---------------------------------------------------------------------
+  // Contesto atleta / campionato associato alle singole subscription
+  // ---------------------------------------------------------------------
+  async getSubscriptionContexts() {
+    const raw = await this.getState(SUBSCRIPTION_CONTEXTS_STATE_KEY);
+    if (!raw) return {};
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed;
+      }
+    } catch (err) {
+      console.warn("[PushService] Formato JSON push_subscription_contexts non valido:", err);
+    }
+    return {};
+  }
+  async saveSubscriptionContext(endpoint, context) {
+    if (!this.supabase || !endpoint) return;
+    const cleanCamIds = Array.from(
+      new Set(
+        [
+          ...Array.isArray(context.camIds) ? context.camIds : [],
+          ...typeof context.primaryCamId === "number" ? [context.primaryCamId] : []
+        ].filter((id) => typeof id === "number" && Number.isFinite(id) && id > 0)
+      )
+    );
+    const primaryCamId = typeof context.primaryCamId === "number" && context.primaryCamId > 0 ? context.primaryCamId : cleanCamIds[0] ?? null;
+    const currentMap = await this.getSubscriptionContexts();
+    const existing = currentMap[endpoint] || {};
+    const camIdsToSave = Array.isArray(context.camIds) ? cleanCamIds : cleanCamIds.length > 0 ? cleanCamIds : existing.camIds || [];
+    currentMap[endpoint] = {
+      playerId: context.playerId !== void 0 ? context.playerId : existing.playerId ?? null,
+      playerName: context.playerName !== void 0 ? context.playerName : existing.playerName ?? null,
+      primaryCamId: primaryCamId ?? existing.primaryCamId ?? null,
+      camIds: camIdsToSave,
+      annoId: context.annoId ?? existing.annoId ?? 41,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    await this.setState(SUBSCRIPTION_CONTEXTS_STATE_KEY, JSON.stringify(currentMap));
+  }
+  /**
+   * Attiva o disattiva la ricezione delle notifiche per un singolo campionato
+   */
+  async toggleChampionshipSubscription(endpoint, camId, enabled) {
+    if (!this.supabase || !endpoint || !camId) {
+      throw new Error("Endpoint e camId validi sono obbligatori.");
+    }
+    const currentMap = await this.getSubscriptionContexts();
+    const existing = currentMap[endpoint] || {
+      playerId: null,
+      playerName: null,
+      primaryCamId: null,
+      camIds: [],
+      annoId: 41,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    const currentCamIds = Array.isArray(existing.camIds) ? existing.camIds.filter((id) => typeof id === "number" && Number.isFinite(id) && id > 0) : [];
+    let newCamIds;
+    if (enabled) {
+      newCamIds = Array.from(/* @__PURE__ */ new Set([...currentCamIds, camId]));
+    } else {
+      newCamIds = currentCamIds.filter((id) => id !== camId);
+    }
+    let newPrimaryCamId = existing.primaryCamId ?? null;
+    if (enabled && (!newPrimaryCamId || newPrimaryCamId <= 0)) {
+      newPrimaryCamId = camId;
+    } else if (!enabled && newPrimaryCamId === camId) {
+      newPrimaryCamId = newCamIds[0] ?? null;
+    }
+    currentMap[endpoint] = {
+      ...existing,
+      primaryCamId: newPrimaryCamId,
+      camIds: newCamIds,
+      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
+    };
+    await this.setState(SUBSCRIPTION_CONTEXTS_STATE_KEY, JSON.stringify(currentMap));
+    return {
+      enabled,
+      camIds: newCamIds,
+      primaryCamId: newPrimaryCamId
+    };
+  }
+  /**
+   * Restituisce i campionati sottoscritti per un singolo endpoint
+   */
+  async getSubscriptionChampionships(endpoint) {
+    if (!this.supabase || !endpoint) return { camIds: [], primaryCamId: null };
+    const currentMap = await this.getSubscriptionContexts();
+    const existing = currentMap[endpoint];
+    if (!existing) return { camIds: [], primaryCamId: null };
+    return {
+      camIds: Array.isArray(existing.camIds) ? existing.camIds : [],
+      primaryCamId: existing.primaryCamId ?? null
+    };
+  }
+  async removeSubscriptionContext(endpoint) {
+    if (!this.supabase || !endpoint) return;
+    const currentMap = await this.getSubscriptionContexts();
+    if (!(endpoint in currentMap)) return;
+    delete currentMap[endpoint];
+    await this.setState(SUBSCRIPTION_CONTEXTS_STATE_KEY, JSON.stringify(currentMap));
+  }
+  /**
+   * Restituisce l'elenco univoco dei campionati (camId) seguiti dai dispositivi attivi.
+   */
+  async getSubscribedChampionshipIds() {
+    if (!this.supabase) return [];
+    const [{ data, error }, contexts] = await Promise.all([
+      this.supabase.from("push_subscriptions").select("endpoint").eq("is_active", true),
+      this.getSubscriptionContexts()
+    ]);
+    if (error || !data) return [];
+    const activeEndpoints = new Set(data.map((row) => row.endpoint));
+    const camIds = /* @__PURE__ */ new Set();
+    for (const [endpoint, ctx] of Object.entries(contexts)) {
+      if (!activeEndpoints.has(endpoint) || !ctx) continue;
+      if (typeof ctx.primaryCamId === "number" && ctx.primaryCamId > 0) {
+        camIds.add(ctx.primaryCamId);
+      }
+      if (Array.isArray(ctx.camIds)) {
+        for (const id of ctx.camIds) {
+          if (typeof id === "number" && Number.isFinite(id) && id > 0) {
+            camIds.add(id);
+          }
+        }
+      }
+    }
+    return Array.from(camIds);
+  }
+  /**
+   * Invia la notifica a tutti i dispositivi attivi iscritti a uno specifico campionato (camId).
+   */
+  async sendToChampionshipSubscribers(camId, payload) {
+    if (!this.supabase || !this.vapidConfigured) {
+      return { total: 0, sent: 0, failed: 0, removed: 0 };
+    }
+    const [{ data, error }, contexts] = await Promise.all([
+      this.supabase.from("push_subscriptions").select("*").eq("is_active", true),
+      this.getSubscriptionContexts()
+    ]);
+    if (error) {
+      throw new Error(`Lettura subscription fallita: ${error.message}`);
+    }
+    const allSubscriptions = data || [];
+    if (allSubscriptions.length === 0) {
+      return { total: 0, sent: 0, failed: 0, removed: 0 };
+    }
+    const matchingSubscriptions = allSubscriptions.filter((sub) => {
+      const ctx = contexts[sub.endpoint];
+      if (!ctx) return false;
+      if (ctx.primaryCamId === camId) return true;
+      if (Array.isArray(ctx.camIds) && ctx.camIds.includes(camId)) return true;
+      return false;
+    });
+    if (matchingSubscriptions.length === 0) {
+      return { total: 0, sent: 0, failed: 0, removed: 0 };
+    }
+    const result = {
+      total: matchingSubscriptions.length,
+      sent: 0,
+      failed: 0,
+      removed: 0
+    };
+    const concurrency = 20;
+    for (let i = 0; i < matchingSubscriptions.length; i += concurrency) {
+      const batch = matchingSubscriptions.slice(i, i + concurrency);
+      const batchResults = await Promise.all(
+        batch.map((sub) => this.sendToSubscription(sub, payload))
+      );
+      for (const r of batchResults) {
+        if (r.sent) result.sent += 1;
+        else result.failed += 1;
+        if (r.removed) result.removed += 1;
+      }
+    }
+    return result;
+  }
+  /**
+   * Invia una notifica a una singola subscription.
+   * Se il push service risponde 404/410 la subscription viene rimossa dal database.
+   */
+  async sendToSubscription(subscription, payload) {
+    if (!this.vapidConfigured) {
+      return { sent: false, error: "VAPID non configurato." };
+    }
+    const pushSubscription = {
+      endpoint: subscription.endpoint,
+      keys: {
+        p256dh: subscription.p256dh,
+        auth: subscription.auth
+      }
+    };
+    try {
+      const result = await webpush.sendNotification(
+        pushSubscription,
+        JSON.stringify(payload),
+        {
+          TTL: 60 * 60 * 24,
+          // 24 ore
+          urgency: "normal",
+          timeout: 1e4
+        }
+      );
+      return { sent: true, statusCode: result.statusCode };
+    } catch (err) {
+      const statusCode = typeof err?.statusCode === "number" ? err.statusCode : void 0;
+      const message = err?.body || err?.message || "Errore sconosciuto durante l'invio push.";
+      if (statusCode === 404 || statusCode === 410) {
+        await this.removeSubscription(subscription.endpoint);
+        console.warn(
+          `[PushService] Subscription obsoleta/scaduta (${statusCode}) rimossa dal database:`,
+          message
+        );
+        return { sent: false, statusCode, error: message, removed: true };
+      }
+      const isVapidMismatch = statusCode === 403 && message.includes("VAPID credentials") || statusCode === 400 && message.includes("VapidPkHashMismatch");
+      if (isVapidMismatch) {
+        console.warn(
+          `[PushService] \u26A0\uFE0F VAPID key mismatch (${statusCode}): le chiavi VAPID di questo ambiente non coincidono con quelle usate dal browser per creare la subscription.`,
+          message
+        );
+        return { sent: false, statusCode, error: message, removed: false };
+      }
+      console.warn(
+        `[PushService] Invio push fallito (${statusCode ?? "no-status"}) per ${subscription.endpoint.slice(0, 60)}...:`,
+        message
+      );
+      return { sent: false, statusCode, error: message };
+    }
+  }
+  /**
+   * Invia la notifica a tutti i dispositivi attivi, con concorrenza limitata
+   * per non sovraccaricare il runtime serverless.
+   */
+  async sendToAll(payload) {
+    if (!this.supabase || !this.vapidConfigured) {
+      return { total: 0, sent: 0, failed: 0, removed: 0 };
+    }
+    const { data, error } = await this.supabase.from("push_subscriptions").select("*").eq("is_active", true);
+    if (error) {
+      throw new Error(`Lettura subscription fallita: ${error.message}`);
+    }
+    const subscriptions = data || [];
+    if (subscriptions.length === 0) {
+      return { total: 0, sent: 0, failed: 0, removed: 0 };
+    }
+    const result = {
+      total: subscriptions.length,
+      sent: 0,
+      failed: 0,
+      removed: 0
+    };
+    const concurrency = 20;
+    for (let i = 0; i < subscriptions.length; i += concurrency) {
+      const batch = subscriptions.slice(i, i + concurrency);
+      const batchResults = await Promise.all(
+        batch.map((sub) => this.sendToSubscription(sub, payload))
+      );
+      for (const r of batchResults) {
+        if (r.sent) result.sent += 1;
+        else result.failed += 1;
+        if (r.removed) result.removed += 1;
+      }
+    }
+    return result;
+  }
+  // ---------------------------------------------------------------------
+  // Stato persistente (ultimo ID_CLASS notificato)
+  // ---------------------------------------------------------------------
+  async getState(key) {
+    if (!this.supabase) return null;
+    const { data, error } = await this.supabase.from("push_state").select("value").eq("key", key).maybeSingle();
+    if (error) {
+      console.error(`[PushService] Lettura stato "${key}" fallita:`, error.message);
+      return null;
+    }
+    return data?.value ?? null;
+  }
+  async setState(key, value) {
+    if (!this.supabase) return;
+    const { error } = await this.supabase.from("push_state").upsert(
+      { key, value, updated_at: (/* @__PURE__ */ new Date()).toISOString() },
+      { onConflict: "key" }
+    );
+    if (error) {
+      console.error(`[PushService] Scrittura stato "${key}" fallita:`, error.message);
+    }
+  }
+  async deleteState(key) {
+    if (!this.supabase) return;
+    const { error } = await this.supabase.from("push_state").delete().eq("key", key);
+    if (error) {
+      console.error(`[PushService] Eliminazione stato "${key}" fallita:`, error.message);
+    }
+  }
+  /**
+   * Aggiorna lo stato solo se il valore atteso è ancora quello salvato.
+   * Funge da lock distribuito: in caso di più istanze serverless solo una
+   * riesce ad aggiornare e quindi a inviare la notifica.
+   *
+   * Nota: per valori grandi (es. JSON `championship_state_*` di diversi KB),
+   * passare `.eq('value', expected)` mette l'intero JSON nella query string URL
+   * causando `400 Bad Request` (URI Too Long) su PostgREST/Cloudflare.
+   * Usiamo quindi `updated_at` come token di concorrenza ottimistica nella query.
+   */
+  async compareAndSetState(key, expected, next) {
+    if (!this.supabase) return false;
+    if (expected.length <= 256) {
+      const { data: data2, error: error2 } = await this.supabase.from("push_state").update({ value: next, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("key", key).eq("value", expected).select("key");
+      if (error2) {
+        console.error(`[PushService] Aggiornamento atomico stato "${key}" fallito:`, error2.message);
+        return false;
+      }
+      return Array.isArray(data2) && data2.length > 0;
+    }
+    const { data: current, error: readError } = await this.supabase.from("push_state").select("value, updated_at").eq("key", key).maybeSingle();
+    if (readError) {
+      console.error(`[PushService] Lettura pre-update stato "${key}" fallita:`, readError.message);
+      return false;
+    }
+    if (!current || current.value !== expected) {
+      return false;
+    }
+    const nextUpdatedAt = new Date(Date.now() + 1).toISOString();
+    let query = this.supabase.from("push_state").update({ value: next, updated_at: nextUpdatedAt }).eq("key", key);
+    if (current.updated_at) {
+      query = query.eq("updated_at", current.updated_at);
+    }
+    const { data, error } = await query.select("key");
+    if (error) {
+      console.error(`[PushService] Aggiornamento atomico stato "${key}" fallito:`, error.message);
+      return false;
+    }
+    return Array.isArray(data) && data.length > 0;
+  }
+};
+var pushService = new PushService();
+var RANKING_ID_CLASS_STATE_KEY = "latest_ranking_id_class";
+async function notifyRankingChangeIfNeeded(idClass) {
+  if (!Number.isFinite(idClass) || idClass <= 0) {
+    return { changed: false, idClass };
+  }
+  if (!pushService.isReady()) {
+    return { changed: false, idClass };
+  }
+  const previous = await pushService.getState(RANKING_ID_CLASS_STATE_KEY);
+  if (previous === null) {
+    await pushService.setState(RANKING_ID_CLASS_STATE_KEY, String(idClass));
+    return { changed: false, initialized: true, idClass };
+  }
+  const previousIdClass = parseInt(previous, 10);
+  if (!Number.isFinite(previousIdClass) || idClass <= previousIdClass) {
+    return { changed: false, idClass, previousIdClass };
+  }
+  const claimed = await pushService.compareAndSetState(
+    RANKING_ID_CLASS_STATE_KEY,
+    previous,
+    String(idClass)
+  );
+  if (!claimed) {
+    return { changed: false, idClass, previousIdClass };
+  }
+  console.log(
+    `[PushService] Nuovo ID_CLASS rilevato: ${previousIdClass} -> ${idClass}. Invio notifiche...`
+  );
+  const broadcast = await pushService.sendToAll({
+    title: "Nuova classifica FITeT disponibile",
+    body: "\xC8 stata pubblicata la classifica aggiornata. Scopri la tua nuova posizione!",
+    url: "/?view=classifiche",
+    icon: "/icon.png",
+    badge: "/icon.png",
+    tag: `ranking-id-class-${idClass}`
+  });
+  console.log(
+    `[PushService] Notifiche ranking inviate: ${broadcast.sent}/${broadcast.total} (rimosse: ${broadcast.removed}).`
+  );
+  return {
+    changed: true,
+    idClass,
+    previousIdClass,
+    ...broadcast
+  };
+}
+
+// server/services/rankingClassService.ts
+var DEFAULT_ID_CLASS = 249;
+async function getLatestIdClass(forceRefresh = false, notifyOnChange = true) {
+  const cacheKey = "latest_ranking_id_class";
+  if (!forceRefresh) {
+    const cached = cacheService.get(cacheKey);
+    if (cached && typeof cached === "number" && cached >= DEFAULT_ID_CLASS) {
+      return cached;
+    }
+  }
+  try {
+    const html = forceRefresh ? await withFitetCacheBypass(() => FitetClient.fetchHtml("https://portale.fitet.org/menu.php")) : await FitetClient.fetchHtml("https://portale.fitet.org/menu.php");
+    const match = html.match(/testaclassifica_auto\.php\?ID_CLASS=(\d+)/i);
+    if (match && match[1]) {
+      const detected = parseInt(match[1], 10);
+      if (detected >= DEFAULT_ID_CLASS) {
+        cacheService.set(cacheKey, detected, 4 * 60 * 60 * 1e3);
+        if (notifyOnChange) {
+          notifyRankingChangeIfNeeded(detected).catch((pushErr) => {
+            console.warn("[PushService] Errore notifica cambio ID_CLASS:", pushErr);
+          });
+        }
+        return detected;
+      }
+    }
+  } catch (err) {
+    console.warn("[Ranking] Impossibile rilevare automaticamente ID_CLASS da menu.php, uso fallback:", err);
+  }
+  return DEFAULT_ID_CLASS;
+}
+
+// server/parsers/textUtils.ts
+function formatSocietyName(name) {
+  if (!name) return "";
+  return name.replace(/\bDilettantistic[ao]\b\.?/gi, "D.").replace(/\s+/g, " ").trim();
+}
+
+// server/parsers/atletaParser.ts
 import * as cheerio from "cheerio";
+function parseItalianNumber(val) {
+  if (!val) return 0;
+  const clean = val.trim();
+  if (!clean) return 0;
+  if (clean.includes(".") && clean.includes(",")) {
+    const parsed = parseFloat(clean.replace(/\./g, "").replace(",", ".")) || 0;
+    return parsed;
+  }
+  if (clean.includes(",")) {
+    const parsed = parseFloat(clean.replace(",", ".")) || 0;
+    return parsed;
+  }
+  if (/^\s*[+-]?\d{1,3}(?:\.\d{3})+\s*$/.test(clean)) {
+    const parsed = parseFloat(clean.replace(/\./g, "")) || 0;
+    return parsed;
+  }
+  return parseFloat(clean) || 0;
+}
+function extractRankingIframeUrl(html) {
+  console.log("[extractRankingIframeUrl] Inizio estrazione iframe URL");
+  const $ = cheerio.load(html);
+  const rawSrc = $("#fragment-3 iframe").attr("src");
+  if (!rawSrc) {
+    console.warn("[extractRankingIframeUrl] Nessun iframe trovato in #fragment-3");
+    return null;
+  }
+  const cleanSrc = rawSrc.replace(/\s+/g, "");
+  if (!cleanSrc) {
+    console.warn("[extractRankingIframeUrl] src iframe vuoto o non valido");
+    return null;
+  }
+  try {
+    const resolvedUrl = new URL(cleanSrc, "https://portale.fitet.org/risultati/new_rank/dettaglioatleta_unica.php").href;
+    console.log("[extractRankingIframeUrl] URL iframe estratto con successo:", resolvedUrl);
+    return resolvedUrl;
+  } catch (err) {
+    console.error("[extractRankingIframeUrl] Errore risoluzione URL iframe:", cleanSrc, err);
+    return null;
+  }
+}
+function formatDateItalian(val) {
+  const clean = val.trim();
+  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) {
+    return `${m[3]}/${m[2]}/${m[1]}`;
+  }
+  return clean;
+}
+function isCurrentSeasonDate(dateStr) {
+  if (!dateStr) return true;
+  const m = dateStr.match(/(\d{2})\/(\d{2})\/(\d{4})/) || dateStr.match(/(\d{4})-(\d{2})-(\d{2})/);
+  if (m) {
+    const year = parseInt(m[3] && m[3].length === 4 ? m[3] : m[1], 10);
+    const month = parseInt(m[3] && m[3].length === 4 ? m[2] : m[2], 10);
+    if (year < 2026) return false;
+    if (year === 2026 && month < 7) return false;
+    if (year > 2027) return false;
+    if (year === 2027 && month > 6) return false;
+    return true;
+  }
+  return true;
+}
+function parsePartiteRanking(html, atletaId) {
+  console.log(`[parsePartiteRanking] Inizio parsing partite ranking per atletaId: ${atletaId}`);
+  const $ = cheerio.load(html);
+  let $p = $(`#player_${atletaId}`);
+  if (!$p.length) {
+    console.warn(`[parsePartiteRanking] Selettore #player_${atletaId} non trovato, fallback su prima classe .player`);
+    $p = $(".player").first();
+  }
+  const result = {
+    campionato: [],
+    tornei: []
+  };
+  if (!$p.length) {
+    console.error(`[parsePartiteRanking] Nessun elemento atleta trovato nell'HTML per atletaId: ${atletaId}`);
+    return result;
+  }
+  const subtleText = $p.find(".subtle").text().trim();
+  result.rawSubtle = subtleText;
+  if (subtleText) {
+    console.debug("[parsePartiteRanking] Testo .subtle trovato:", subtleText);
+    const parseSubVal = (regex) => {
+      const m = subtleText.match(regex);
+      return m ? parseItalianNumber(m[1]) : void 0;
+    };
+    result.dettaglioPunti = {
+      puntiIniziali: parseSubVal(/iniziali\s*(?:<b>)?\s*([\d\.,]+)/i),
+      campionato: parseSubVal(/campionato\s*(?:<b>)?\s*([\d\.,]+)/i),
+      tornei: parseSubVal(/tornei\s*(?:<b>)?\s*([\d\.,]+)/i),
+      vittorieTornei: parseSubVal(/vittorie\s*tornei\s*(?:<b>)?\s*([\d\.,]+)/i),
+      protezione: parseSubVal(/protezione\s*(?:<b>)?\s*([\d\.,]+)/i),
+      finali: parseSubVal(/finali\s*(?:<b>)?\s*([\d\.,]+)/i)
+    };
+    console.log("[parsePartiteRanking] Dettaglio punti parsato:", result.dettaglioPunti);
+  }
+  $p.find("h3").each((_, h3) => {
+    const text = $(h3).text().replace(/\s+/g, " ").toLowerCase();
+    const table = $(h3).nextAll("table").first();
+    if (!table.length) return;
+    const headerText = table.find("th, tr:first-child td").text().toLowerCase();
+    if (!headerText.includes("avversario")) return;
+    if (text.includes("campionato") && !text.includes("punti") && !text.includes("posizionamento")) {
+      console.log("[parsePartiteRanking] Parsing tabella campionato");
+      table.find("tbody tr").each((_2, tr) => {
+        const cells = $(tr).find("td");
+        if (cells.length < 4) return;
+        const rowText = $(tr).text().trim();
+        if (rowText.toLowerCase().includes("totale")) return;
+        const rawData = $(cells[0]).text().trim();
+        if (!rawData || !rawData.includes("/") && !rawData.includes("-")) return;
+        const data = formatDateItalian(rawData);
+        if (!isCurrentSeasonDate(data)) {
+          console.debug(`[parsePartiteRanking] Partita campionato scartata fuori stagione: ${data}`);
+          return;
+        }
+        let campionato = "";
+        let punti = 0;
+        let ris = "";
+        let sesso = void 0;
+        let stato = void 0;
+        let avversario = "";
+        let avversarioId = void 0;
+        if (cells.length === 5) {
+          campionato = $(cells[1]).text().trim();
+          stato = $(cells[2]).text().trim();
+          const $avvCell = $(cells[3]);
+          avversario = $avvCell.text().trim();
+          const $link = $avvCell.find("a");
+          const href = $link.attr("href") || $link.attr("onclick") || "";
+          const idMatch = href.match(/AVVERSARIO=(\d+)/i) || href.match(/ATLETA=(\d+)/i) || href.match(/atleti\/(\d+)/i) || href.match(/(\d{4,})/);
+          avversarioId = idMatch ? idMatch[1] : void 0;
+          ris = $(cells[4]).text().trim();
+        } else {
+          campionato = $(cells[1]).text().trim();
+          punti = parseItalianNumber($(cells[2]).text().trim());
+          ris = $(cells[3]).text().trim();
+          sesso = cells.length >= 5 ? $(cells[4]).text().trim() : void 0;
+          stato = cells.length >= 6 ? $(cells[5]).text().trim() : void 0;
+          const $avvCell = cells.length >= 7 ? $(cells[6]) : $(cells[cells.length - 1]);
+          avversario = $avvCell.text().trim();
+          const $link = $avvCell.find("a");
+          const href = $link.attr("href") || $link.attr("onclick") || "";
+          const idMatch = href.match(/AVVERSARIO=(\d+)/i) || href.match(/ATLETA=(\d+)/i) || href.match(/atleti\/(\d+)/i) || href.match(/(\d{4,})/);
+          avversarioId = idMatch ? idMatch[1] : void 0;
+        }
+        const isVittoria = ris.toUpperCase() === "V" || ris.toLowerCase() === "win";
+        result.campionato.push({
+          data,
+          campionato,
+          punti,
+          risultato: ris,
+          isVittoria,
+          avversario,
+          avversarioId,
+          sesso,
+          stato
+        });
+      });
+      console.log(`[parsePartiteRanking] Partite campionato estratte: ${result.campionato.length}`);
+    } else if (text.includes("torne") && !text.includes("punti") && !text.includes("posizionamento") && !text.includes("vinti nei gironi")) {
+      console.log("[parsePartiteRanking] Parsing tabella tornei");
+      table.find("tbody tr").each((_2, tr) => {
+        const cells = $(tr).find("td");
+        if (cells.length < 5) return;
+        const rowText = $(tr).text().trim();
+        if (rowText.toLowerCase().includes("totale")) return;
+        const rawData = $(cells[0]).text().trim();
+        if (!rawData || !rawData.includes("/") && !rawData.includes("-")) return;
+        const data = formatDateItalian(rawData);
+        if (!isCurrentSeasonDate(data)) {
+          console.debug(`[parsePartiteRanking] Partita torneo scartata fuori stagione: ${data}`);
+          return;
+        }
+        const torneo = $(cells[1]).text().trim();
+        const gara = $(cells[2]).text().trim();
+        const stato = $(cells[3]).text().trim();
+        const $avvCell = $(cells[4]);
+        const avversario = $avvCell.text().trim();
+        const $link = $avvCell.find("a");
+        const href = $link.attr("href") || $link.attr("onclick") || "";
+        const idMatch = href.match(/AVVERSARIO=(\d+)/i) || href.match(/ATLETA=(\d+)/i) || href.match(/atleti\/(\d+)/i) || href.match(/(\d{4,})/);
+        const avversarioId = idMatch ? idMatch[1] : void 0;
+        const fase = cells.length >= 6 ? $(cells[5]).text().trim() : void 0;
+        const ris = cells.length >= 7 ? $(cells[6]).text().trim() : $(cells[cells.length - 1]).text().trim();
+        if (ris.toUpperCase() !== "V" && ris.toUpperCase() !== "S" && ris.toLowerCase() !== "win" && ris.toLowerCase() !== "loss") return;
+        const isVittoria = ris.toUpperCase() === "V" || ris.toLowerCase() === "win";
+        const isDiscarded = $(tr).hasClass("discarded") || ris.toUpperCase() === "S";
+        result.tornei.push({
+          data,
+          torneo,
+          gara,
+          stato,
+          avversario,
+          avversarioId,
+          fase,
+          risultato: ris,
+          isVittoria,
+          isDiscarded
+        });
+      });
+      console.log(`[parsePartiteRanking] Partite tornei estratte: ${result.tornei.length}`);
+    }
+  });
+  const ptsPerVitMap = /* @__PURE__ */ new Map();
+  $p.find("h3").each((_, h3) => {
+    const text = $(h3).text().replace(/\s+/g, " ").toLowerCase();
+    if (!text.includes("vinti nei gironi")) return;
+    const table = $(h3).nextAll("table").first();
+    if (!table.length) return;
+    table.find("tbody tr").each((__, tr) => {
+      const cells = $(tr).find("td");
+      if (cells.length < 4) return;
+      const rowText = $(tr).text().trim();
+      if (rowText.toLowerCase().includes("totale")) return;
+      const torneoName = $(cells[0]).text().trim();
+      const rawData = $(cells[1]).text().trim();
+      const data = formatDateItalian(rawData);
+      const garaName = $(cells[2]).text().trim();
+      const ptsPerWin = parseItalianNumber($(cells[3]).text().trim());
+      if (ptsPerWin > 0) {
+        ptsPerVitMap.set(`${data}|${torneoName}|${garaName}`, ptsPerWin);
+        ptsPerVitMap.set(`${data}|${torneoName}`, ptsPerWin);
+      }
+    });
+  });
+  if (result.tornei.length > 0) {
+    for (const tm of result.tornei) {
+      if (tm.fase?.toUpperCase() === "GIR") {
+        if (tm.isVittoria) {
+          const pts = ptsPerVitMap.get(`${tm.data}|${tm.torneo}|${tm.gara}`) ?? ptsPerVitMap.get(`${tm.data}|${tm.torneo}`);
+          if (pts !== void 0) {
+            tm.punti = pts;
+          }
+        } else {
+          tm.punti = 0;
+        }
+      } else if (!tm.isVittoria) {
+        tm.punti = 0;
+      }
+    }
+  }
+  return result;
+}
+function parseDettaglioAtleta(html, atletaId, partiteRanking) {
+  console.log(`[parseDettaglioAtleta] Inizio parsing scheda atleta ${atletaId}`);
+  const $ = cheerio.load(html);
+  const $titolo = $("p.titolo").first();
+  const nomeRaw = $titolo.text().replace(/\s+/g, " ").trim();
+  console.debug(`[parseDettaglioAtleta] Nome rilevato: "${nomeRaw}"`);
+  const flagImg = $titolo.find("img.immagine").first();
+  const flagSrc = flagImg.attr("src") || "";
+  const flagMatch = flagSrc.match(/bandiere\/([A-Za-z0-9_]+)\.png/i);
+  const nazionalita = flagImg.attr("title") || (flagMatch ? flagMatch[1] : "IT");
+  const bandieraUrl = flagSrc.startsWith("http") ? flagSrc : `https://portale.fitet.org/images/bandiere/${flagMatch ? flagMatch[1] : "IT"}.png`;
+  const photoImg = $('img[src*="/atleti/"]').first();
+  const photoSrc = photoImg.attr("src") || "";
+  const photoMatch = photoSrc.match(/atleti\/(\d+)\.jpg/i);
+  const fotoId = photoMatch ? photoMatch[1] : atletaId || "";
+  const fotoUrl = fotoId && /^\d+$/.test(fotoId) ? `https://portale.fitet.org/images/atleti/${fotoId}.jpg` : "";
+  const getFieldValue = (label) => {
+    let result = "";
+    $("td").each((_, td) => {
+      const $td = $(td);
+      const text = $td.text().trim();
+      if (text.toLowerCase().includes(label.toLowerCase())) {
+        const nextTd = $td.next("td");
+        if (nextTd.length > 0) {
+          result = nextTd.text().replace(/\s+/g, " ").trim();
+          return false;
+        }
+      }
+    });
+    return result;
+  };
+  const dataNascitaRaw = getFieldValue("Dati di Nascita");
+  const dataNascitaMatch = dataNascitaRaw.match(/(\d{2}\/\d{2}\/\d{4})/);
+  const dataNascita = dataNascitaMatch ? dataNascitaMatch[1] : dataNascitaRaw;
+  const luogoNascita = dataNascitaRaw.replace(/.*?a\s*/i, "").trim();
+  const settore = getFieldValue("Settore Agonistico") || "Seniores";
+  const societa = formatSocietyName(getFieldValue("Societa' appartenenza") || getFieldValue("Societa") || "");
+  const regione = getFieldValue("Regione") || "";
+  const catRaw = getFieldValue("Categoria");
+  let categoria = catRaw;
+  let punti = 0;
+  const puntiMatch = catRaw.match(/punti\s*([\d\.,]+)/i);
+  if (puntiMatch) {
+    punti = parseItalianNumber(puntiMatch[1]);
+    categoria = catRaw.replace(/punti\s*[\d\.,]+/i, "").trim();
+  }
+  let stato = $(".style5").text().trim();
+  if (!stato) {
+    const classNum = $("p.classifica").text().trim();
+    stato = classNum ? `N. ${classNum}` : "Attivo";
+  }
+  const recordClassifica = getFieldValue("Record classifica");
+  const $riepilogoTable = $("#fragment-1 table").first();
+  let puntiIniziali = 0;
+  let puntiInizialiData = "";
+  let puntiTotali = 0;
+  let punteggioFinale = punti;
+  let partiteGiocate = 0;
+  let partiteVinte = 0;
+  let partitePerse = 0;
+  let percentualePositiva = 0;
+  if ($riepilogoTable.length > 0) {
+    const rows = $riepilogoTable.find("tr");
+    if (rows.length >= 2) {
+      const headerCells = $(rows[0]).find("td, th");
+      const dataCells = $(rows[1]).find("td");
+      const headers = headerCells.map((_, c) => $(c).text().replace(/\s+/g, " ").trim().toUpperCase()).get();
+      console.debug("[parseDettaglioAtleta] Intestazioni tabella riepilogo:", headers);
+      const findCol = (re, fallback) => {
+        const i = headers.findIndex((h) => re.test(h));
+        return i >= 0 ? i : fallback;
+      };
+      const hasProtezione = headers.some((h) => /PROTEZIONE/.test(h));
+      const offset = hasProtezione ? 1 : 0;
+      const colIniziali = findCol(/INIZIALI/, 0);
+      const colTotali = findCol(/PUNTI TOTALI/, 1);
+      const colFinale = findCol(/PUNTEGGIO FINALE/, 2 + offset);
+      const colGiocate = findCol(/GIOCATE/, 3 + offset);
+      const colVinte = findCol(/VINTE/, 4 + offset);
+      const colPerse = findCol(/PERSE/, 5 + offset);
+      const colPerc = findCol(/%/, 6 + offset);
+      if (dataCells.length >= 7) {
+        const initText = $(dataCells[colIniziali]).text().trim();
+        const initMatch = initText.match(/([\d\.,]+)\s*\[?\s*(\d{2}\/\d{2}\/\d{4})?/);
+        if (initMatch) {
+          puntiIniziali = parseItalianNumber(initMatch[1]);
+          puntiInizialiData = initMatch[2] || "";
+        }
+        puntiTotali = parseItalianNumber($(dataCells[colTotali]).text().trim());
+        punteggioFinale = parseItalianNumber($(dataCells[colFinale]).text().trim()) || punti;
+        partiteGiocate = parseInt($(dataCells[colGiocate]).text().trim(), 10) || 0;
+        partiteVinte = parseInt($(dataCells[colVinte]).text().trim(), 10) || 0;
+        partitePerse = parseInt($(dataCells[colPerse]).text().trim(), 10) || 0;
+        percentualePositiva = parseItalianNumber($(dataCells[colPerc]).text().trim().replace("%", ""));
+        console.log("[parseDettaglioAtleta] Riepilogo estratto:", {
+          puntiIniziali,
+          puntiTotali,
+          punteggioFinale,
+          giocate: partiteGiocate,
+          vinte: partiteVinte,
+          perse: partitePerse
+        });
+      } else {
+        console.warn(`[parseDettaglioAtleta] Celle insufficienti nel riepilogo (${dataCells.length})`);
+      }
+    }
+  } else {
+    console.warn("[parseDettaglioAtleta] Tabella #fragment-1 non trovata");
+  }
+  const storicoClassifica = [];
+  $("#fragment-4 table tr").each((idx, tr) => {
+    if (idx === 0) return;
+    const cells = $(tr).find("td");
+    if (cells.length < 4) return;
+    const data = $(cells[0]).text().trim();
+    if (!data.match(/\d{4}-\d{2}-\d{2}/) && !data.match(/\d{2}\/\d{2}\/\d{4}/)) return;
+    const posText = $(cells[1]).text().trim();
+    const posizione = posText ? parseInt(posText, 10) || null : null;
+    const pt = parseItalianNumber($(cells[2]).text().trim());
+    const cat = $(cells[3]).text().trim() || categoria;
+    storicoClassifica.push({
+      data,
+      punti: pt,
+      posizione,
+      categoria: cat
+    });
+  });
+  storicoClassifica.sort((a, b) => new Date(a.data).getTime() - new Date(b.data).getTime());
+  console.log(`[parseDettaglioAtleta] Rilevazioni storico classifica trovate: ${storicoClassifica.length}`);
+  const ultimoSnapshot = storicoClassifica.length > 0 ? storicoClassifica[storicoClassifica.length - 1] : null;
+  const puntiEffettivi = punteggioFinale || punti || (ultimoSnapshot ? ultimoSnapshot.punti : 0);
+  console.log(`[parseDettaglioAtleta] Completato parsing per ${nomeRaw || atletaId}. Punti finali: ${puntiEffettivi}`);
+  return {
+    id: atletaId,
+    anagrafica: {
+      nome: nomeRaw || `Atleta ${atletaId}`,
+      nazionalita,
+      bandieraUrl,
+      fotoId,
+      fotoUrl,
+      dataNascita,
+      luogoNascita,
+      settore,
+      societa,
+      regione,
+      categoria,
+      punti: puntiEffettivi,
+      stato,
+      recordClassifica
+    },
+    riepilogo: {
+      puntiIniziali,
+      puntiInizialiData,
+      puntiTotali,
+      punteggioFinale: puntiEffettivi,
+      partiteGiocate,
+      partiteVinte,
+      partitePerse,
+      percentualePositiva
+    },
+    storicoClassifica,
+    partiteRanking
+  };
+}
 
 // server/data/athlete_mapping.json
 var athlete_mapping_default = {
@@ -3744,10 +4923,136 @@ var athlete_mapping_default = {
 };
 
 // server/services/athleteResolver.ts
+var PROBE_CACHE_TTL_MS = 6 * 60 * 60 * 1e3;
+var MAX_HOMONYM_PROBES = 12;
+function normalizeLetters(s) {
+  return (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z]/g, "").toUpperCase();
+}
+function normalizeTokenSetKey(s) {
+  return (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/['\u2018\u2019\u02BC`\u00B4]/g, " ").replace(/[^a-zA-Z\s]/g, " ").toUpperCase().split(/\s+/).filter(Boolean).sort().join(" ");
+}
+function isExactAthleteNameMatch(candidateValue, queryName) {
+  const cLetters = normalizeLetters(candidateValue);
+  const qLetters = normalizeLetters(queryName);
+  if (!cLetters || !qLetters) return false;
+  if (cLetters === qLetters) return true;
+  const cTokens = normalizeTokenSetKey(candidateValue);
+  const qTokens = normalizeTokenSetKey(queryName);
+  if (cTokens && qTokens && cTokens.includes(" ") && cTokens === qTokens) {
+    return true;
+  }
+  return false;
+}
+function normalizeContextText(s) {
+  return (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+}
+function extractLabelMeta(label) {
+  const dateMatch = label ? label.match(/\((\d{2}\/\d{2}\/\d{4})\)/) : null;
+  const tesseraMatch = label ? label.match(/\[(\d+)\]/) : null;
+  return {
+    dataNascita: dateMatch ? dateMatch[1] : null,
+    tessera: tesseraMatch ? tesseraMatch[1] : null
+  };
+}
+function parseQuickAthleteProfile(html, id, fallbackName, fallbackMeta) {
+  const fotoUrl = `https://portale.fitet.org/images/atleti/${id}.jpg`;
+  if (!html || /non sono presenti dettagli per questo atleta/i.test(html)) {
+    return {
+      id,
+      nome: fallbackName,
+      dataNascita: fallbackMeta.dataNascita,
+      tessera: fallbackMeta.tessera,
+      societa: null,
+      regione: null,
+      categoria: null,
+      punti: null,
+      stato: null,
+      fotoUrl,
+      isActive: false
+    };
+  }
+  const $ = cheerio2.load(html);
+  const nomeRaw = $("p.titolo").first().text().replace(/\s+/g, " ").trim();
+  const hasRealName = Boolean(nomeRaw && !/^Atleta\s+\d+$/i.test(nomeRaw));
+  if (!hasRealName) {
+    return {
+      id,
+      nome: fallbackName,
+      dataNascita: fallbackMeta.dataNascita,
+      tessera: fallbackMeta.tessera,
+      societa: null,
+      regione: null,
+      categoria: null,
+      punti: null,
+      stato: null,
+      fotoUrl,
+      isActive: false
+    };
+  }
+  const getFieldValue = (label) => {
+    let result = "";
+    $("td").each((_, td) => {
+      const $td = $(td);
+      if ($td.text().trim().toLowerCase().includes(label.toLowerCase())) {
+        const nextTd = $td.next("td");
+        if (nextTd.length > 0) {
+          result = nextTd.text().replace(/\s+/g, " ").trim();
+          return false;
+        }
+      }
+    });
+    return result;
+  };
+  const dataNascitaRaw = getFieldValue("Dati di Nascita");
+  const dataNascitaMatch = dataNascitaRaw.match(/(\d{2}\/\d{2}\/\d{4})/);
+  const dataNascita = dataNascitaMatch ? dataNascitaMatch[1] : fallbackMeta.dataNascita;
+  const societaRaw = getFieldValue("Societa' appartenenza") || getFieldValue("Societa") || "";
+  const societa = societaRaw ? formatSocietyName(societaRaw) : null;
+  const regione = getFieldValue("Regione") || null;
+  const catRaw = getFieldValue("Categoria");
+  let categoria = catRaw || null;
+  let punti = null;
+  const puntiMatch = catRaw.match(/punti\s*([\d\.,]+)/i);
+  if (puntiMatch) {
+    punti = Math.round(parseItalianNumber(puntiMatch[1]));
+    categoria = catRaw.replace(/punti\s*[\d\.,]+/i, "").trim() || null;
+  }
+  let stato = $(".style5").text().trim() || null;
+  if (!stato) {
+    const classNum = $("p.classifica").text().trim();
+    stato = classNum ? `N. ${classNum}` : null;
+  }
+  return {
+    id,
+    nome: nomeRaw || fallbackName,
+    dataNascita,
+    tessera: fallbackMeta.tessera,
+    societa,
+    regione,
+    categoria,
+    punti,
+    stato,
+    fotoUrl,
+    isActive: true
+  };
+}
+function sortHomonymCandidates(list) {
+  return [...list].sort((a, b) => {
+    if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
+    const ptsA = typeof a.punti === "number" ? a.punti : -1;
+    const ptsB = typeof b.punti === "number" ? b.punti : -1;
+    if (ptsA !== ptsB) return ptsB - ptsA;
+    const idA = parseInt(a.id, 10) || 0;
+    const idB = parseInt(b.id, 10) || 0;
+    return idB - idA;
+  });
+}
 var AthleteResolver = class {
   staticMappingFile;
   runtimeMappingFile;
   mapping;
+  championshipMapping = /* @__PURE__ */ new Map();
+  ambiguousNames = /* @__PURE__ */ new Set();
   resolvedChampionships = /* @__PURE__ */ new Set();
   constructor() {
     this.mapping = { ...athlete_mapping_default };
@@ -3780,37 +5085,317 @@ var AthleteResolver = class {
   reloadMapping() {
     this.loadMapping();
   }
+  invalidateMappingId(name, badId) {
+    const cleanName = (name || "").trim().toUpperCase().replace(/\s+/g, " ");
+    if (!cleanName) return;
+    if (this.mapping[cleanName] === badId) {
+      delete this.mapping[cleanName];
+      this.saveMapping();
+    }
+    this.ambiguousNames.add(cleanName);
+  }
   getMapping() {
     this.loadMapping();
     return { ...this.mapping };
   }
+  getChampionshipMapping(cam) {
+    return { ...this.championshipMapping.get(cam) || {} };
+  }
   /**
-   * Resolves athlete name to ID, falling back to dynamic search on FITeT autocomplete
+   * Verifica in parallelo quali candidati omonimi hanno una scheda attiva nella classifica FITeT corrente.
    */
-  async resolveAthleteId(name) {
-    const cleanName = name.trim().toUpperCase();
-    if (this.mapping[cleanName]) {
-      return this.mapping[cleanName];
+  async probeCandidates(candidates, idClass, maxBudgetMs = 4500) {
+    if (!candidates || candidates.length === 0) return [];
+    const resolvedIdClass = idClass ?? await getLatestIdClass(false, false).catch(() => DEFAULT_ID_CLASS);
+    const uniqueMap = /* @__PURE__ */ new Map();
+    for (const c of candidates) {
+      if (c && c.id && /^\d+$/.test(c.id) && !uniqueMap.has(c.id)) {
+        uniqueMap.set(c.id, c);
+      }
+    }
+    const sortedRaw = Array.from(uniqueMap.values()).sort((a, b) => {
+      return (parseInt(b.id, 10) || 0) - (parseInt(a.id, 10) || 0);
+    });
+    const probed = [];
+    const toFetch = [];
+    for (const item of sortedRaw) {
+      const cacheKey = `probe_atleta_${item.id}_c${resolvedIdClass}`;
+      const cached = cacheService.get(cacheKey);
+      if (cached) {
+        probed.push(cached);
+      } else if (toFetch.length < MAX_HOMONYM_PROBES) {
+        toFetch.push(item);
+      }
+    }
+    if (toFetch.length > 0) {
+      const deadline = Date.now() + maxBudgetMs;
+      const batchSize = 3;
+      for (let i = 0; i < toFetch.length; i += batchSize) {
+        if (Date.now() >= deadline) break;
+        const batch = toFetch.slice(i, i + batchSize);
+        const batchResults = await Promise.all(
+          batch.map(async (item) => {
+            const meta = extractLabelMeta(item.label);
+            try {
+              const html = await FitetClient.fetchSchedaAtleta(item.id, resolvedIdClass);
+              const parsed = parseQuickAthleteProfile(html, item.id, item.value, meta);
+              cacheService.set(`probe_atleta_${item.id}_c${resolvedIdClass}`, parsed, PROBE_CACHE_TTL_MS);
+              return parsed;
+            } catch {
+              return {
+                id: item.id,
+                nome: item.value,
+                dataNascita: meta.dataNascita,
+                tessera: meta.tessera,
+                societa: null,
+                regione: null,
+                categoria: null,
+                punti: null,
+                stato: null,
+                fotoUrl: `https://portale.fitet.org/images/atleti/${item.id}.jpg`,
+                isActive: false
+              };
+            }
+          })
+        );
+        probed.push(...batchResults);
+      }
+    }
+    return sortHomonymCandidates(probed);
+  }
+  /**
+   * Arricchisce i risultati di ricerca (/api/search-atleta) quando sono presenti omonimi,
+   * così da mostrare prima gli atleti attivi (con società, regione, punti) e segnalare quelli inattivi.
+   */
+  async enrichSearchHomonyms(results, idClass, maxBudgetMs = 2500) {
+    if (!results || results.length < 2) return results;
+    const groups = /* @__PURE__ */ new Map();
+    for (const item of results) {
+      const key = normalizeLetters(item.value);
+      if (!key) continue;
+      const arr = groups.get(key) || [];
+      arr.push(item);
+      groups.set(key, arr);
+    }
+    const homonymGroups = Array.from(groups.values()).filter((g) => g.length >= 2);
+    if (homonymGroups.length === 0) return results;
+    const toProbe = [];
+    for (const group of homonymGroups) {
+      for (const item of group) {
+        if (toProbe.length >= MAX_HOMONYM_PROBES) break;
+        toProbe.push({ id: item.id, value: item.value, label: item.label });
+      }
+      if (toProbe.length >= MAX_HOMONYM_PROBES) break;
+    }
+    if (toProbe.length === 0) return results;
+    const probed = await this.probeCandidates(toProbe, idClass, maxBudgetMs);
+    const probedById = new Map(probed.map((p) => [p.id, p]));
+    const enriched = results.map((item) => {
+      const info = probedById.get(item.id);
+      if (!info) return item;
+      return {
+        ...item,
+        dataNascita: info.dataNascita || item.dataNascita || null,
+        societa: info.societa,
+        regione: info.regione,
+        categoria: info.categoria,
+        punti: info.punti,
+        isActive: info.isActive
+      };
+    });
+    const indexById = new Map(enriched.map((item, idx) => [item.id, idx]));
+    return [...enriched].sort((a, b) => {
+      const aActive = a.isActive;
+      const bActive = b.isActive;
+      const sameName = normalizeLetters(a.value) === normalizeLetters(b.value);
+      if (sameName && aActive !== bActive) {
+        if (aActive === true) return -1;
+        if (bActive === true) return 1;
+        if (aActive === false) return 1;
+        if (bActive === false) return -1;
+      }
+      if (sameName && aActive === true && bActive === true) {
+        const ptsA = typeof a.punti === "number" ? a.punti : -1;
+        const ptsB = typeof b.punti === "number" ? b.punti : -1;
+        if (ptsA !== ptsB) return ptsB - ptsA;
+        return (parseInt(b.id, 10) || 0) - (parseInt(a.id, 10) || 0);
+      }
+      if (aActive === false && bActive !== false) return 1;
+      if (bActive === false && aActive !== false) return -1;
+      return (indexById.get(a.id) ?? 0) - (indexById.get(b.id) ?? 0);
+    });
+  }
+  /**
+   * Risolve un nominativo atleta gestendo omonimi e profili inattivi/storici su FITeT.
+   */
+  async resolveAthleteCandidates(name, options = {}) {
+    const cleanName = (name || "").trim().toUpperCase().replace(/\s+/g, " ");
+    if (!cleanName) {
+      return { resolvedId: null, activeCandidates: [], allCandidates: [], isAmbiguous: false };
+    }
+    const excludeId = options.excludeId ? String(options.excludeId).trim() : null;
+    if (options.camId && !options.forceProbe) {
+      const camNum = Number(options.camId);
+      if (Number.isFinite(camNum) && camNum > 0) {
+        const camMap = this.championshipMapping.get(camNum);
+        const camMatchedId = camMap?.[cleanName];
+        if (camMatchedId && camMatchedId !== excludeId) {
+          return {
+            resolvedId: camMatchedId,
+            activeCandidates: [],
+            allCandidates: [],
+            isAmbiguous: false
+          };
+        }
+      }
     }
     try {
       let results = await FitetClient.searchAtleta(cleanName);
-      const norm = (s) => s.replace(/[^a-zA-Z]/g, "").toUpperCase();
-      const target = norm(cleanName);
-      const findBestMatch = (list) => list.find((r) => norm(r.value) === target) || list.find((r) => norm(r.value).includes(target) || target.includes(norm(r.value)));
-      let exact = findBestMatch(results);
-      if (!exact && cleanName.includes(" ")) {
-        const surname = cleanName.split(" ")[0];
-        results = await FitetClient.searchAtleta(surname);
-        exact = findBestMatch(results);
+      let exactMatches = results.filter((r) => isExactAthleteNameMatch(r.value, cleanName));
+      if (exactMatches.length === 0 && cleanName.includes(" ")) {
+        const words = cleanName.split(" ").filter(Boolean);
+        const surname = words[0];
+        if (surname && surname.length >= 2) {
+          const byFirst = await FitetClient.searchAtleta(surname);
+          exactMatches = byFirst.filter((r) => isExactAthleteNameMatch(r.value, cleanName));
+          if (exactMatches.length === 0 && words.length >= 2) {
+            const lastWord = words[words.length - 1];
+            if (lastWord && lastWord.length >= 2 && lastWord !== surname) {
+              const byLast = await FitetClient.searchAtleta(lastWord);
+              exactMatches = byLast.filter((r) => isExactAthleteNameMatch(r.value, cleanName));
+            }
+          }
+          if (results.length === 0) results = byFirst;
+        }
       }
-      if (exact) {
-        this.mapping[cleanName] = exact.id;
-        this.saveMapping();
-        return exact.id;
+      if (exactMatches.length === 0) {
+        const target = normalizeLetters(cleanName);
+        const partial = results.find(
+          (r) => r.id !== excludeId && (normalizeLetters(r.value).includes(target) || target.includes(normalizeLetters(r.value)))
+        );
+        if (partial) {
+          return {
+            resolvedId: partial.id,
+            activeCandidates: [],
+            allCandidates: [],
+            isAmbiguous: false
+          };
+        }
+        const mapped = this.mapping[cleanName];
+        if (mapped && mapped !== excludeId && !options.forceProbe) {
+          return {
+            resolvedId: mapped,
+            activeCandidates: [],
+            allCandidates: [],
+            isAmbiguous: false
+          };
+        }
+        return { resolvedId: null, activeCandidates: [], allCandidates: [], isAmbiguous: false };
       }
+      if (exactMatches.length === 1) {
+        const single = exactMatches[0];
+        if (excludeId && single.id === excludeId) {
+          return { resolvedId: null, activeCandidates: [], allCandidates: [], isAmbiguous: false };
+        }
+        if (!this.ambiguousNames.has(cleanName)) {
+          this.mapping[cleanName] = single.id;
+          this.saveMapping();
+        }
+        return {
+          resolvedId: single.id,
+          activeCandidates: [],
+          allCandidates: [],
+          isAmbiguous: false
+        };
+      }
+      this.ambiguousNames.add(cleanName);
+      const probed = await this.probeCandidates(exactMatches, options.idClass, 5e3);
+      const activeCandidates = probed.filter((c) => c.isActive && c.id !== excludeId);
+      if (activeCandidates.length === 1) {
+        const winner = activeCandidates[0];
+        if (!excludeId) {
+          this.mapping[cleanName] = winner.id;
+          this.saveMapping();
+        }
+        return {
+          resolvedId: winner.id,
+          activeCandidates,
+          allCandidates: probed,
+          isAmbiguous: false
+        };
+      }
+      if (activeCandidates.length >= 2) {
+        const ctxSocieta = normalizeContextText(options.societa);
+        if (ctxSocieta && ctxSocieta.length >= 3) {
+          const bySoc = activeCandidates.filter((c) => {
+            const cSoc = normalizeContextText(c.societa);
+            return cSoc && (cSoc.includes(ctxSocieta) || ctxSocieta.includes(cSoc));
+          });
+          if (bySoc.length === 1) {
+            return {
+              resolvedId: bySoc[0].id,
+              activeCandidates,
+              allCandidates: probed,
+              isAmbiguous: false
+            };
+          }
+        }
+        const ctxRegione = normalizeContextText(options.regione);
+        if (ctxRegione && ctxRegione.length >= 3) {
+          const byReg = activeCandidates.filter((c) => {
+            const cReg = normalizeContextText(c.regione);
+            return cReg && (cReg === ctxRegione || cReg.includes(ctxRegione));
+          });
+          if (byReg.length === 1) {
+            return {
+              resolvedId: byReg[0].id,
+              activeCandidates,
+              allCandidates: probed,
+              isAmbiguous: false
+            };
+          }
+        }
+        return {
+          resolvedId: null,
+          activeCandidates,
+          allCandidates: probed,
+          isAmbiguous: true
+        };
+      }
+      return {
+        resolvedId: null,
+        activeCandidates: [],
+        allCandidates: probed,
+        isAmbiguous: false
+      };
     } catch (err) {
       console.warn(`Dynamic athlete resolution failed for ${cleanName}:`, err);
+      const mapped = this.mapping[cleanName];
+      if (mapped && mapped !== excludeId && !options.forceProbe) {
+        return { resolvedId: mapped, activeCandidates: [], allCandidates: [], isAmbiguous: false };
+      }
+      return { resolvedId: null, activeCandidates: [], allCandidates: [], isAmbiguous: false };
     }
+  }
+  /**
+   * Resolves athlete name to a single ID, preferring active homonyms over inactive records.
+   */
+  async resolveAthleteId(name, options = {}) {
+    const cleanName = (name || "").trim().toUpperCase().replace(/\s+/g, " ");
+    if (!cleanName) return null;
+    if (options.camId && !options.forceProbe) {
+      const camNum = Number(options.camId);
+      const camMatched = Number.isFinite(camNum) ? this.championshipMapping.get(camNum)?.[cleanName] : void 0;
+      if (camMatched && camMatched !== options.excludeId) {
+        return camMatched;
+      }
+    }
+    if (!options.forceProbe && !options.excludeId && !options.societa && !options.regione && this.mapping[cleanName] && !this.ambiguousNames.has(cleanName)) {
+      return this.mapping[cleanName];
+    }
+    const res = await this.resolveAthleteCandidates(cleanName, options);
+    if (res.resolvedId) return res.resolvedId;
+    if (res.activeCandidates.length > 0) return res.activeCandidates[0].id;
     return null;
   }
   /**
@@ -3821,6 +5406,7 @@ var AthleteResolver = class {
       return this.getMapping();
     }
     this.resolvedChampionships.add(cam);
+    const camMap = this.championshipMapping.get(cam) || {};
     let newFound = 0;
     await Promise.all(
       squadraIds.map(async (sqId) => {
@@ -3828,15 +5414,18 @@ var AthleteResolver = class {
           const text = await FitetClient.fetchHtml(
             `https://portale.fitet.org/risultati/campionati/percentuali.php?SQUADRA=${sqId}&CAM=${cam}`
           );
-          const $p = cheerio.load(text);
+          const $p = cheerio2.load(text);
           $p('a[href*="IDA="]').each((_, a) => {
             const href = $p(a).attr("href") || "";
             const m = href.match(/IDA=(\d+)/i);
             const name = $p(a).text().replace(/\s+/g, " ").trim().toUpperCase();
             if (m && name) {
+              camMap[name] = m[1];
               if (!this.mapping[name]) {
                 this.mapping[name] = m[1];
                 newFound++;
+              } else if (this.mapping[name] !== m[1]) {
+                this.ambiguousNames.add(name);
               }
             }
           });
@@ -3845,6 +5434,7 @@ var AthleteResolver = class {
         }
       })
     );
+    this.championshipMapping.set(cam, camMap);
     if (newFound > 0) {
       this.saveMapping();
       console.log(`[AthleteResolver] Auto-indexed ${newFound} new athletes for CAM ${cam}. Total indexed: ${Object.keys(this.mapping).length}`);
@@ -3857,7 +5447,7 @@ var athleteResolver = new AthleteResolver();
 // server/services/teamResolver.ts
 import fs3 from "fs";
 import path4 from "path";
-import * as cheerio2 from "cheerio";
+import * as cheerio3 from "cheerio";
 var SOCIETY_STOPWORDS = /* @__PURE__ */ new Set([
   "ASD",
   "APD",
@@ -4046,7 +5636,7 @@ var TeamResolver = class {
         try {
           const url = `https://portale.fitet.org/risultati/campionati/DatiSquadra.asp?SQUADRA=${t.squadraId}&CAM=${cam}&ANNO=${anno}`;
           const text = await FitetClient.fetchHtml(url);
-          const $ = cheerio2.load(text);
+          const $ = cheerio3.load(text);
           const img = $('img[src*="/societa/"]').first().attr("src");
           if (img) {
             const clean = img.replace(/^(\.\.\/)+/, "");
@@ -4071,557 +5661,15 @@ var TeamResolver = class {
 };
 var teamResolver = new TeamResolver();
 
-// server/services/pushService.ts
-import webpush from "web-push";
-import { createClient as createClient5 } from "@supabase/supabase-js";
-import dotenv4 from "dotenv";
-dotenv4.config();
-var SUBSCRIPTION_CONTEXTS_STATE_KEY = "push_subscription_contexts";
-var PushService = class {
-  supabase = null;
-  vapidConfigured = false;
-  publicKey = null;
-  privateKey = null;
-  subject = "mailto:noreply@portale-risultati-tt.it";
-  constructor() {
-    this.initSupabase();
-    this.initVapid();
-  }
-  initSupabase() {
-    const url = process.env.SUPABASE_URL;
-    const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!url || !key) {
-      console.warn(
-        "\u26A0\uFE0F [PushService] SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY non configurate: le notifiche push non saranno salvate."
-      );
-      return;
-    }
-    try {
-      this.supabase = createClient5(url, key, {
-        auth: {
-          persistSession: false,
-          autoRefreshToken: false
-        }
-      });
-      console.log("\u2705 [PushService] Supabase connesso.");
-    } catch (err) {
-      console.error("\u274C [PushService] Errore inizializzazione Supabase:", err);
-      this.supabase = null;
-    }
-  }
-  initVapid() {
-    const publicKey = process.env.VAPID_PUBLIC_KEY;
-    const privateKey = process.env.VAPID_PRIVATE_KEY;
-    const subject = process.env.VAPID_SUBJECT || this.subject;
-    if (!publicKey || !privateKey) {
-      console.warn(
-        "\u26A0\uFE0F [PushService] VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY non configurate: impossibile inviare push."
-      );
-      return;
-    }
-    try {
-      webpush.setVapidDetails(subject, publicKey, privateKey);
-      this.publicKey = publicKey;
-      this.privateKey = privateKey;
-      this.subject = subject;
-      this.vapidConfigured = true;
-      console.log("\u2705 [PushService] VAPID configurato.");
-    } catch (err) {
-      console.error("\u274C [PushService] Errore configurazione VAPID:", err);
-    }
-  }
-  isVapidConfigured() {
-    return this.vapidConfigured;
-  }
-  isSupabaseConfigured() {
-    return this.supabase !== null;
-  }
-  isReady() {
-    return this.vapidConfigured && this.supabase !== null;
-  }
-  getPublicKey() {
-    return this.publicKey;
-  }
-  isValidEndpoint(endpoint) {
-    try {
-      const parsed = new URL(endpoint);
-      return parsed.protocol === "https:";
-    } catch {
-      return false;
-    }
-  }
-  /**
-   * Salva (o aggiorna) una subscription. L'endpoint è la chiave naturale del dispositivo.
-   */
-  async saveSubscription(payload, userAgent) {
-    if (!this.supabase) {
-      throw new Error("Database push non configurato (SUPABASE_SERVICE_ROLE_KEY mancante).");
-    }
-    if (!payload?.endpoint || !this.isValidEndpoint(payload.endpoint)) {
-      throw new Error("Endpoint push non valido.");
-    }
-    if (!payload.keys?.p256dh || !payload.keys?.auth) {
-      throw new Error("Chiavi push (p256dh/auth) mancanti.");
-    }
-    const now = (/* @__PURE__ */ new Date()).toISOString();
-    const { data, error } = await this.supabase.from("push_subscriptions").upsert(
-      {
-        endpoint: payload.endpoint,
-        p256dh: payload.keys.p256dh,
-        auth: payload.keys.auth,
-        user_agent: userAgent || null,
-        is_active: true,
-        last_seen_at: now,
-        updated_at: now
-      },
-      { onConflict: "endpoint" }
-    ).select("*").single();
-    if (error) {
-      throw new Error(`Salvataggio subscription fallito: ${error.message}`);
-    }
-    return data;
-  }
-  async removeSubscription(endpoint) {
-    if (!this.supabase) return;
-    if (!endpoint) return;
-    const { error } = await this.supabase.from("push_subscriptions").delete().eq("endpoint", endpoint);
-    if (error) {
-      console.error("[PushService] Errore rimozione subscription:", error.message);
-    }
-    await this.removeSubscriptionContext(endpoint).catch(() => void 0);
-  }
-  // ---------------------------------------------------------------------
-  // Contesto atleta / campionato associato alle singole subscription
-  // ---------------------------------------------------------------------
-  async getSubscriptionContexts() {
-    const raw = await this.getState(SUBSCRIPTION_CONTEXTS_STATE_KEY);
-    if (!raw) return {};
-    try {
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed;
-      }
-    } catch (err) {
-      console.warn("[PushService] Formato JSON push_subscription_contexts non valido:", err);
-    }
-    return {};
-  }
-  async saveSubscriptionContext(endpoint, context) {
-    if (!this.supabase || !endpoint) return;
-    const cleanCamIds = Array.from(
-      new Set(
-        [
-          ...Array.isArray(context.camIds) ? context.camIds : [],
-          ...typeof context.primaryCamId === "number" ? [context.primaryCamId] : []
-        ].filter((id) => typeof id === "number" && Number.isFinite(id) && id > 0)
-      )
-    );
-    const primaryCamId = typeof context.primaryCamId === "number" && context.primaryCamId > 0 ? context.primaryCamId : cleanCamIds[0] ?? null;
-    const currentMap = await this.getSubscriptionContexts();
-    const existing = currentMap[endpoint] || {};
-    const camIdsToSave = Array.isArray(context.camIds) ? cleanCamIds : cleanCamIds.length > 0 ? cleanCamIds : existing.camIds || [];
-    currentMap[endpoint] = {
-      playerId: context.playerId !== void 0 ? context.playerId : existing.playerId ?? null,
-      playerName: context.playerName !== void 0 ? context.playerName : existing.playerName ?? null,
-      primaryCamId: primaryCamId ?? existing.primaryCamId ?? null,
-      camIds: camIdsToSave,
-      annoId: context.annoId ?? existing.annoId ?? 41,
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    await this.setState(SUBSCRIPTION_CONTEXTS_STATE_KEY, JSON.stringify(currentMap));
-  }
-  /**
-   * Attiva o disattiva la ricezione delle notifiche per un singolo campionato
-   */
-  async toggleChampionshipSubscription(endpoint, camId, enabled) {
-    if (!this.supabase || !endpoint || !camId) {
-      throw new Error("Endpoint e camId validi sono obbligatori.");
-    }
-    const currentMap = await this.getSubscriptionContexts();
-    const existing = currentMap[endpoint] || {
-      playerId: null,
-      playerName: null,
-      primaryCamId: null,
-      camIds: [],
-      annoId: 41,
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    const currentCamIds = Array.isArray(existing.camIds) ? existing.camIds.filter((id) => typeof id === "number" && Number.isFinite(id) && id > 0) : [];
-    let newCamIds;
-    if (enabled) {
-      newCamIds = Array.from(/* @__PURE__ */ new Set([...currentCamIds, camId]));
-    } else {
-      newCamIds = currentCamIds.filter((id) => id !== camId);
-    }
-    let newPrimaryCamId = existing.primaryCamId ?? null;
-    if (enabled && (!newPrimaryCamId || newPrimaryCamId <= 0)) {
-      newPrimaryCamId = camId;
-    } else if (!enabled && newPrimaryCamId === camId) {
-      newPrimaryCamId = newCamIds[0] ?? null;
-    }
-    currentMap[endpoint] = {
-      ...existing,
-      primaryCamId: newPrimaryCamId,
-      camIds: newCamIds,
-      updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-    };
-    await this.setState(SUBSCRIPTION_CONTEXTS_STATE_KEY, JSON.stringify(currentMap));
-    return {
-      enabled,
-      camIds: newCamIds,
-      primaryCamId: newPrimaryCamId
-    };
-  }
-  /**
-   * Restituisce i campionati sottoscritti per un singolo endpoint
-   */
-  async getSubscriptionChampionships(endpoint) {
-    if (!this.supabase || !endpoint) return { camIds: [], primaryCamId: null };
-    const currentMap = await this.getSubscriptionContexts();
-    const existing = currentMap[endpoint];
-    if (!existing) return { camIds: [], primaryCamId: null };
-    return {
-      camIds: Array.isArray(existing.camIds) ? existing.camIds : [],
-      primaryCamId: existing.primaryCamId ?? null
-    };
-  }
-  async removeSubscriptionContext(endpoint) {
-    if (!this.supabase || !endpoint) return;
-    const currentMap = await this.getSubscriptionContexts();
-    if (!(endpoint in currentMap)) return;
-    delete currentMap[endpoint];
-    await this.setState(SUBSCRIPTION_CONTEXTS_STATE_KEY, JSON.stringify(currentMap));
-  }
-  /**
-   * Restituisce l'elenco univoco dei campionati (camId) seguiti dai dispositivi attivi.
-   */
-  async getSubscribedChampionshipIds() {
-    if (!this.supabase) return [];
-    const [{ data, error }, contexts] = await Promise.all([
-      this.supabase.from("push_subscriptions").select("endpoint").eq("is_active", true),
-      this.getSubscriptionContexts()
-    ]);
-    if (error || !data) return [];
-    const activeEndpoints = new Set(data.map((row) => row.endpoint));
-    const camIds = /* @__PURE__ */ new Set();
-    for (const [endpoint, ctx] of Object.entries(contexts)) {
-      if (!activeEndpoints.has(endpoint) || !ctx) continue;
-      if (typeof ctx.primaryCamId === "number" && ctx.primaryCamId > 0) {
-        camIds.add(ctx.primaryCamId);
-      }
-      if (Array.isArray(ctx.camIds)) {
-        for (const id of ctx.camIds) {
-          if (typeof id === "number" && Number.isFinite(id) && id > 0) {
-            camIds.add(id);
-          }
-        }
-      }
-    }
-    return Array.from(camIds);
-  }
-  /**
-   * Invia la notifica a tutti i dispositivi attivi iscritti a uno specifico campionato (camId).
-   */
-  async sendToChampionshipSubscribers(camId, payload) {
-    if (!this.supabase || !this.vapidConfigured) {
-      return { total: 0, sent: 0, failed: 0, removed: 0 };
-    }
-    const [{ data, error }, contexts] = await Promise.all([
-      this.supabase.from("push_subscriptions").select("*").eq("is_active", true),
-      this.getSubscriptionContexts()
-    ]);
-    if (error) {
-      throw new Error(`Lettura subscription fallita: ${error.message}`);
-    }
-    const allSubscriptions = data || [];
-    if (allSubscriptions.length === 0) {
-      return { total: 0, sent: 0, failed: 0, removed: 0 };
-    }
-    const matchingSubscriptions = allSubscriptions.filter((sub) => {
-      const ctx = contexts[sub.endpoint];
-      if (!ctx) return false;
-      if (ctx.primaryCamId === camId) return true;
-      if (Array.isArray(ctx.camIds) && ctx.camIds.includes(camId)) return true;
-      return false;
-    });
-    if (matchingSubscriptions.length === 0) {
-      return { total: 0, sent: 0, failed: 0, removed: 0 };
-    }
-    const result = {
-      total: matchingSubscriptions.length,
-      sent: 0,
-      failed: 0,
-      removed: 0
-    };
-    const concurrency = 20;
-    for (let i = 0; i < matchingSubscriptions.length; i += concurrency) {
-      const batch = matchingSubscriptions.slice(i, i + concurrency);
-      const batchResults = await Promise.all(
-        batch.map((sub) => this.sendToSubscription(sub, payload))
-      );
-      for (const r of batchResults) {
-        if (r.sent) result.sent += 1;
-        else result.failed += 1;
-        if (r.removed) result.removed += 1;
-      }
-    }
-    return result;
-  }
-  /**
-   * Invia una notifica a una singola subscription.
-   * Se il push service risponde 404/410 la subscription viene rimossa dal database.
-   */
-  async sendToSubscription(subscription, payload) {
-    if (!this.vapidConfigured) {
-      return { sent: false, error: "VAPID non configurato." };
-    }
-    const pushSubscription = {
-      endpoint: subscription.endpoint,
-      keys: {
-        p256dh: subscription.p256dh,
-        auth: subscription.auth
-      }
-    };
-    try {
-      const result = await webpush.sendNotification(
-        pushSubscription,
-        JSON.stringify(payload),
-        {
-          TTL: 60 * 60 * 24,
-          // 24 ore
-          urgency: "normal",
-          timeout: 1e4
-        }
-      );
-      return { sent: true, statusCode: result.statusCode };
-    } catch (err) {
-      const statusCode = typeof err?.statusCode === "number" ? err.statusCode : void 0;
-      const message = err?.body || err?.message || "Errore sconosciuto durante l'invio push.";
-      if (statusCode === 404 || statusCode === 410) {
-        await this.removeSubscription(subscription.endpoint);
-        console.warn(
-          `[PushService] Subscription obsoleta/scaduta (${statusCode}) rimossa dal database:`,
-          message
-        );
-        return { sent: false, statusCode, error: message, removed: true };
-      }
-      const isVapidMismatch = statusCode === 403 && message.includes("VAPID credentials") || statusCode === 400 && message.includes("VapidPkHashMismatch");
-      if (isVapidMismatch) {
-        console.warn(
-          `[PushService] \u26A0\uFE0F VAPID key mismatch (${statusCode}): le chiavi VAPID di questo ambiente non coincidono con quelle usate dal browser per creare la subscription.`,
-          message
-        );
-        return { sent: false, statusCode, error: message, removed: false };
-      }
-      console.warn(
-        `[PushService] Invio push fallito (${statusCode ?? "no-status"}) per ${subscription.endpoint.slice(0, 60)}...:`,
-        message
-      );
-      return { sent: false, statusCode, error: message };
-    }
-  }
-  /**
-   * Invia la notifica a tutti i dispositivi attivi, con concorrenza limitata
-   * per non sovraccaricare il runtime serverless.
-   */
-  async sendToAll(payload) {
-    if (!this.supabase || !this.vapidConfigured) {
-      return { total: 0, sent: 0, failed: 0, removed: 0 };
-    }
-    const { data, error } = await this.supabase.from("push_subscriptions").select("*").eq("is_active", true);
-    if (error) {
-      throw new Error(`Lettura subscription fallita: ${error.message}`);
-    }
-    const subscriptions = data || [];
-    if (subscriptions.length === 0) {
-      return { total: 0, sent: 0, failed: 0, removed: 0 };
-    }
-    const result = {
-      total: subscriptions.length,
-      sent: 0,
-      failed: 0,
-      removed: 0
-    };
-    const concurrency = 20;
-    for (let i = 0; i < subscriptions.length; i += concurrency) {
-      const batch = subscriptions.slice(i, i + concurrency);
-      const batchResults = await Promise.all(
-        batch.map((sub) => this.sendToSubscription(sub, payload))
-      );
-      for (const r of batchResults) {
-        if (r.sent) result.sent += 1;
-        else result.failed += 1;
-        if (r.removed) result.removed += 1;
-      }
-    }
-    return result;
-  }
-  // ---------------------------------------------------------------------
-  // Stato persistente (ultimo ID_CLASS notificato)
-  // ---------------------------------------------------------------------
-  async getState(key) {
-    if (!this.supabase) return null;
-    const { data, error } = await this.supabase.from("push_state").select("value").eq("key", key).maybeSingle();
-    if (error) {
-      console.error(`[PushService] Lettura stato "${key}" fallita:`, error.message);
-      return null;
-    }
-    return data?.value ?? null;
-  }
-  async setState(key, value) {
-    if (!this.supabase) return;
-    const { error } = await this.supabase.from("push_state").upsert(
-      { key, value, updated_at: (/* @__PURE__ */ new Date()).toISOString() },
-      { onConflict: "key" }
-    );
-    if (error) {
-      console.error(`[PushService] Scrittura stato "${key}" fallita:`, error.message);
-    }
-  }
-  async deleteState(key) {
-    if (!this.supabase) return;
-    const { error } = await this.supabase.from("push_state").delete().eq("key", key);
-    if (error) {
-      console.error(`[PushService] Eliminazione stato "${key}" fallita:`, error.message);
-    }
-  }
-  /**
-   * Aggiorna lo stato solo se il valore atteso è ancora quello salvato.
-   * Funge da lock distribuito: in caso di più istanze serverless solo una
-   * riesce ad aggiornare e quindi a inviare la notifica.
-   *
-   * Nota: per valori grandi (es. JSON `championship_state_*` di diversi KB),
-   * passare `.eq('value', expected)` mette l'intero JSON nella query string URL
-   * causando `400 Bad Request` (URI Too Long) su PostgREST/Cloudflare.
-   * Usiamo quindi `updated_at` come token di concorrenza ottimistica nella query.
-   */
-  async compareAndSetState(key, expected, next) {
-    if (!this.supabase) return false;
-    if (expected.length <= 256) {
-      const { data: data2, error: error2 } = await this.supabase.from("push_state").update({ value: next, updated_at: (/* @__PURE__ */ new Date()).toISOString() }).eq("key", key).eq("value", expected).select("key");
-      if (error2) {
-        console.error(`[PushService] Aggiornamento atomico stato "${key}" fallito:`, error2.message);
-        return false;
-      }
-      return Array.isArray(data2) && data2.length > 0;
-    }
-    const { data: current, error: readError } = await this.supabase.from("push_state").select("value, updated_at").eq("key", key).maybeSingle();
-    if (readError) {
-      console.error(`[PushService] Lettura pre-update stato "${key}" fallita:`, readError.message);
-      return false;
-    }
-    if (!current || current.value !== expected) {
-      return false;
-    }
-    const nextUpdatedAt = new Date(Date.now() + 1).toISOString();
-    let query = this.supabase.from("push_state").update({ value: next, updated_at: nextUpdatedAt }).eq("key", key);
-    if (current.updated_at) {
-      query = query.eq("updated_at", current.updated_at);
-    }
-    const { data, error } = await query.select("key");
-    if (error) {
-      console.error(`[PushService] Aggiornamento atomico stato "${key}" fallito:`, error.message);
-      return false;
-    }
-    return Array.isArray(data) && data.length > 0;
-  }
-};
-var pushService = new PushService();
-var RANKING_ID_CLASS_STATE_KEY = "latest_ranking_id_class";
-async function notifyRankingChangeIfNeeded(idClass) {
-  if (!Number.isFinite(idClass) || idClass <= 0) {
-    return { changed: false, idClass };
-  }
-  if (!pushService.isReady()) {
-    return { changed: false, idClass };
-  }
-  const previous = await pushService.getState(RANKING_ID_CLASS_STATE_KEY);
-  if (previous === null) {
-    await pushService.setState(RANKING_ID_CLASS_STATE_KEY, String(idClass));
-    return { changed: false, initialized: true, idClass };
-  }
-  const previousIdClass = parseInt(previous, 10);
-  if (!Number.isFinite(previousIdClass) || idClass <= previousIdClass) {
-    return { changed: false, idClass, previousIdClass };
-  }
-  const claimed = await pushService.compareAndSetState(
-    RANKING_ID_CLASS_STATE_KEY,
-    previous,
-    String(idClass)
-  );
-  if (!claimed) {
-    return { changed: false, idClass, previousIdClass };
-  }
-  console.log(
-    `[PushService] Nuovo ID_CLASS rilevato: ${previousIdClass} -> ${idClass}. Invio notifiche...`
-  );
-  const broadcast = await pushService.sendToAll({
-    title: "Nuova classifica FITeT disponibile",
-    body: "\xC8 stata pubblicata la classifica aggiornata. Scopri la tua nuova posizione!",
-    url: "/?view=classifiche",
-    icon: "/icon.png",
-    badge: "/icon.png",
-    tag: `ranking-id-class-${idClass}`
-  });
-  console.log(
-    `[PushService] Notifiche ranking inviate: ${broadcast.sent}/${broadcast.total} (rimosse: ${broadcast.removed}).`
-  );
-  return {
-    changed: true,
-    idClass,
-    previousIdClass,
-    ...broadcast
-  };
-}
-
-// server/services/rankingClassService.ts
-var DEFAULT_ID_CLASS = 248;
-async function getLatestIdClass(forceRefresh = false, notifyOnChange = true) {
-  const cacheKey = "latest_ranking_id_class";
-  if (!forceRefresh) {
-    const cached = cacheService.get(cacheKey);
-    if (cached && typeof cached === "number" && cached >= DEFAULT_ID_CLASS) {
-      return cached;
-    }
-  }
-  try {
-    const html = await FitetClient.fetchHtml("https://portale.fitet.org/menu.php");
-    const match = html.match(/testaclassifica_auto\.php\?ID_CLASS=(\d+)/i);
-    if (match && match[1]) {
-      const detected = parseInt(match[1], 10);
-      if (detected >= DEFAULT_ID_CLASS) {
-        cacheService.set(cacheKey, detected, 4 * 60 * 60 * 1e3);
-        if (notifyOnChange) {
-          notifyRankingChangeIfNeeded(detected).catch((pushErr) => {
-            console.warn("[PushService] Errore notifica cambio ID_CLASS:", pushErr);
-          });
-        }
-        return detected;
-      }
-    }
-  } catch (err) {
-    console.warn("[Ranking] Impossibile rilevare automaticamente ID_CLASS da menu.php, uso fallback:", err);
-  }
-  return DEFAULT_ID_CLASS;
-}
-
 // server/services/championshipCatalog.ts
 import fs4 from "fs";
 import path5 from "path";
+import * as cheerio5 from "cheerio";
+
+// server/parsers/statisticheParser.ts
 import * as cheerio4 from "cheerio";
-
-// server/parsers/statisticheParser.ts
-import * as cheerio3 from "cheerio";
-
-// server/parsers/textUtils.ts
-function formatSocietyName(name) {
-  if (!name) return "";
-  return name.replace(/\bDilettantistic[ao]\b\.?/gi, "D.").replace(/\s+/g, " ").trim();
-}
-
-// server/parsers/statisticheParser.ts
 function parseStatisticheAtleti(html, athleteMapping = {}) {
-  const $ = cheerio3.load(html);
+  const $ = cheerio4.load(html);
   const atleti = [];
   $("table tr").each((_, row) => {
     const $row = $(row);
@@ -4937,7 +5985,7 @@ var ChampionshipCatalog = class {
         const text = await FitetClient.fetchHtml(
           `https://portale.fitet.org/risultati/campionati/elenco_campionati.php?ID_CAMP=${nat.cid}`
         );
-        const $ = cheerio4.load(text);
+        const $ = cheerio5.load(text);
         $("tr").each((_, tr) => {
           const rowText = $(tr).find("td").first().text().trim().toLowerCase();
           const isFem = rowText.includes("femminil");
@@ -4972,7 +6020,7 @@ var ChampionshipCatalog = class {
         const text = await FitetClient.fetchHtml(
           `https://portale.fitet.org/risultati/regioni/menu_reg.php?REG=${reg.id}`
         );
-        const $ = cheerio4.load(text);
+        const $ = cheerio5.load(text);
         $('a[href*="CAM="]').each((_, el) => {
           const href = $(el).attr("href") || "";
           const m = href.match(/CAM=(\d+)/i);
@@ -5007,417 +6055,6 @@ var ChampionshipCatalog = class {
   }
 };
 var championshipCatalog = new ChampionshipCatalog();
-
-// server/parsers/atletaParser.ts
-import * as cheerio5 from "cheerio";
-function parseItalianNumber(val) {
-  if (!val) return 0;
-  const clean = val.trim();
-  if (!clean) return 0;
-  if (clean.includes(".") && clean.includes(",")) {
-    const parsed = parseFloat(clean.replace(/\./g, "").replace(",", ".")) || 0;
-    return parsed;
-  }
-  if (clean.includes(",")) {
-    const parsed = parseFloat(clean.replace(",", ".")) || 0;
-    return parsed;
-  }
-  if (/^\s*[+-]?\d{1,3}(?:\.\d{3})+\s*$/.test(clean)) {
-    const parsed = parseFloat(clean.replace(/\./g, "")) || 0;
-    return parsed;
-  }
-  return parseFloat(clean) || 0;
-}
-function extractRankingIframeUrl(html) {
-  console.log("[extractRankingIframeUrl] Inizio estrazione iframe URL");
-  const $ = cheerio5.load(html);
-  const rawSrc = $("#fragment-3 iframe").attr("src");
-  if (!rawSrc) {
-    console.warn("[extractRankingIframeUrl] Nessun iframe trovato in #fragment-3");
-    return null;
-  }
-  const cleanSrc = rawSrc.replace(/\s+/g, "");
-  if (!cleanSrc) {
-    console.warn("[extractRankingIframeUrl] src iframe vuoto o non valido");
-    return null;
-  }
-  try {
-    const resolvedUrl = new URL(cleanSrc, "https://portale.fitet.org/risultati/new_rank/dettaglioatleta_unica.php").href;
-    console.log("[extractRankingIframeUrl] URL iframe estratto con successo:", resolvedUrl);
-    return resolvedUrl;
-  } catch (err) {
-    console.error("[extractRankingIframeUrl] Errore risoluzione URL iframe:", cleanSrc, err);
-    return null;
-  }
-}
-function formatDateItalian(val) {
-  const clean = val.trim();
-  const m = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (m) {
-    return `${m[3]}/${m[2]}/${m[1]}`;
-  }
-  return clean;
-}
-function isCurrentSeasonDate(dateStr) {
-  if (!dateStr) return true;
-  const m = dateStr.match(/(\d{2})\/(\d{2})\/(\d{4})/) || dateStr.match(/(\d{4})-(\d{2})-(\d{2})/);
-  if (m) {
-    const year = parseInt(m[3] && m[3].length === 4 ? m[3] : m[1], 10);
-    const month = parseInt(m[3] && m[3].length === 4 ? m[2] : m[2], 10);
-    if (year < 2026) return false;
-    if (year === 2026 && month < 7) return false;
-    if (year > 2027) return false;
-    if (year === 2027 && month > 6) return false;
-    return true;
-  }
-  return true;
-}
-function parsePartiteRanking(html, atletaId) {
-  console.log(`[parsePartiteRanking] Inizio parsing partite ranking per atletaId: ${atletaId}`);
-  const $ = cheerio5.load(html);
-  let $p = $(`#player_${atletaId}`);
-  if (!$p.length) {
-    console.warn(`[parsePartiteRanking] Selettore #player_${atletaId} non trovato, fallback su prima classe .player`);
-    $p = $(".player").first();
-  }
-  const result = {
-    campionato: [],
-    tornei: []
-  };
-  if (!$p.length) {
-    console.error(`[parsePartiteRanking] Nessun elemento atleta trovato nell'HTML per atletaId: ${atletaId}`);
-    return result;
-  }
-  const subtleText = $p.find(".subtle").text().trim();
-  result.rawSubtle = subtleText;
-  if (subtleText) {
-    console.debug("[parsePartiteRanking] Testo .subtle trovato:", subtleText);
-    const parseSubVal = (regex) => {
-      const m = subtleText.match(regex);
-      return m ? parseItalianNumber(m[1]) : void 0;
-    };
-    result.dettaglioPunti = {
-      puntiIniziali: parseSubVal(/iniziali\s*(?:<b>)?\s*([\d\.,]+)/i),
-      campionato: parseSubVal(/campionato\s*(?:<b>)?\s*([\d\.,]+)/i),
-      tornei: parseSubVal(/tornei\s*(?:<b>)?\s*([\d\.,]+)/i),
-      vittorieTornei: parseSubVal(/vittorie\s*tornei\s*(?:<b>)?\s*([\d\.,]+)/i),
-      protezione: parseSubVal(/protezione\s*(?:<b>)?\s*([\d\.,]+)/i),
-      finali: parseSubVal(/finali\s*(?:<b>)?\s*([\d\.,]+)/i)
-    };
-    console.log("[parsePartiteRanking] Dettaglio punti parsato:", result.dettaglioPunti);
-  }
-  $p.find("h3").each((_, h3) => {
-    const text = $(h3).text().replace(/\s+/g, " ").toLowerCase();
-    const table = $(h3).nextAll("table").first();
-    if (!table.length) return;
-    const headerText = table.find("th, tr:first-child td").text().toLowerCase();
-    if (!headerText.includes("avversario")) return;
-    if (text.includes("campionato") && !text.includes("punti") && !text.includes("posizionamento")) {
-      console.log("[parsePartiteRanking] Parsing tabella campionato");
-      table.find("tbody tr").each((_2, tr) => {
-        const cells = $(tr).find("td");
-        if (cells.length < 4) return;
-        const rowText = $(tr).text().trim();
-        if (rowText.toLowerCase().includes("totale")) return;
-        const rawData = $(cells[0]).text().trim();
-        if (!rawData || !rawData.includes("/") && !rawData.includes("-")) return;
-        const data = formatDateItalian(rawData);
-        if (!isCurrentSeasonDate(data)) {
-          console.debug(`[parsePartiteRanking] Partita campionato scartata fuori stagione: ${data}`);
-          return;
-        }
-        let campionato = "";
-        let punti = 0;
-        let ris = "";
-        let sesso = void 0;
-        let stato = void 0;
-        let avversario = "";
-        let avversarioId = void 0;
-        if (cells.length === 5) {
-          campionato = $(cells[1]).text().trim();
-          stato = $(cells[2]).text().trim();
-          const $avvCell = $(cells[3]);
-          avversario = $avvCell.text().trim();
-          const $link = $avvCell.find("a");
-          const href = $link.attr("href") || $link.attr("onclick") || "";
-          const idMatch = href.match(/AVVERSARIO=(\d+)/i) || href.match(/ATLETA=(\d+)/i) || href.match(/atleti\/(\d+)/i) || href.match(/(\d{4,})/);
-          avversarioId = idMatch ? idMatch[1] : void 0;
-          ris = $(cells[4]).text().trim();
-        } else {
-          campionato = $(cells[1]).text().trim();
-          punti = parseItalianNumber($(cells[2]).text().trim());
-          ris = $(cells[3]).text().trim();
-          sesso = cells.length >= 5 ? $(cells[4]).text().trim() : void 0;
-          stato = cells.length >= 6 ? $(cells[5]).text().trim() : void 0;
-          const $avvCell = cells.length >= 7 ? $(cells[6]) : $(cells[cells.length - 1]);
-          avversario = $avvCell.text().trim();
-          const $link = $avvCell.find("a");
-          const href = $link.attr("href") || $link.attr("onclick") || "";
-          const idMatch = href.match(/AVVERSARIO=(\d+)/i) || href.match(/ATLETA=(\d+)/i) || href.match(/atleti\/(\d+)/i) || href.match(/(\d{4,})/);
-          avversarioId = idMatch ? idMatch[1] : void 0;
-        }
-        const isVittoria = ris.toUpperCase() === "V" || ris.toLowerCase() === "win";
-        result.campionato.push({
-          data,
-          campionato,
-          punti,
-          risultato: ris,
-          isVittoria,
-          avversario,
-          avversarioId,
-          sesso,
-          stato
-        });
-      });
-      console.log(`[parsePartiteRanking] Partite campionato estratte: ${result.campionato.length}`);
-    } else if (text.includes("torne") && !text.includes("punti") && !text.includes("posizionamento") && !text.includes("vinti nei gironi")) {
-      console.log("[parsePartiteRanking] Parsing tabella tornei");
-      table.find("tbody tr").each((_2, tr) => {
-        const cells = $(tr).find("td");
-        if (cells.length < 5) return;
-        const rowText = $(tr).text().trim();
-        if (rowText.toLowerCase().includes("totale")) return;
-        const rawData = $(cells[0]).text().trim();
-        if (!rawData || !rawData.includes("/") && !rawData.includes("-")) return;
-        const data = formatDateItalian(rawData);
-        if (!isCurrentSeasonDate(data)) {
-          console.debug(`[parsePartiteRanking] Partita torneo scartata fuori stagione: ${data}`);
-          return;
-        }
-        const torneo = $(cells[1]).text().trim();
-        const gara = $(cells[2]).text().trim();
-        const stato = $(cells[3]).text().trim();
-        const $avvCell = $(cells[4]);
-        const avversario = $avvCell.text().trim();
-        const $link = $avvCell.find("a");
-        const href = $link.attr("href") || $link.attr("onclick") || "";
-        const idMatch = href.match(/AVVERSARIO=(\d+)/i) || href.match(/ATLETA=(\d+)/i) || href.match(/atleti\/(\d+)/i) || href.match(/(\d{4,})/);
-        const avversarioId = idMatch ? idMatch[1] : void 0;
-        const fase = cells.length >= 6 ? $(cells[5]).text().trim() : void 0;
-        const ris = cells.length >= 7 ? $(cells[6]).text().trim() : $(cells[cells.length - 1]).text().trim();
-        if (ris.toUpperCase() !== "V" && ris.toUpperCase() !== "S" && ris.toLowerCase() !== "win" && ris.toLowerCase() !== "loss") return;
-        const isVittoria = ris.toUpperCase() === "V" || ris.toLowerCase() === "win";
-        const isDiscarded = $(tr).hasClass("discarded") || ris.toUpperCase() === "S";
-        result.tornei.push({
-          data,
-          torneo,
-          gara,
-          stato,
-          avversario,
-          avversarioId,
-          fase,
-          risultato: ris,
-          isVittoria,
-          isDiscarded
-        });
-      });
-      console.log(`[parsePartiteRanking] Partite tornei estratte: ${result.tornei.length}`);
-    }
-  });
-  const ptsPerVitMap = /* @__PURE__ */ new Map();
-  $p.find("h3").each((_, h3) => {
-    const text = $(h3).text().replace(/\s+/g, " ").toLowerCase();
-    if (!text.includes("vinti nei gironi")) return;
-    const table = $(h3).nextAll("table").first();
-    if (!table.length) return;
-    table.find("tbody tr").each((__, tr) => {
-      const cells = $(tr).find("td");
-      if (cells.length < 4) return;
-      const rowText = $(tr).text().trim();
-      if (rowText.toLowerCase().includes("totale")) return;
-      const torneoName = $(cells[0]).text().trim();
-      const rawData = $(cells[1]).text().trim();
-      const data = formatDateItalian(rawData);
-      const garaName = $(cells[2]).text().trim();
-      const ptsPerWin = parseItalianNumber($(cells[3]).text().trim());
-      if (ptsPerWin > 0) {
-        ptsPerVitMap.set(`${data}|${torneoName}|${garaName}`, ptsPerWin);
-        ptsPerVitMap.set(`${data}|${torneoName}`, ptsPerWin);
-      }
-    });
-  });
-  if (result.tornei.length > 0) {
-    for (const tm of result.tornei) {
-      if (tm.fase?.toUpperCase() === "GIR") {
-        if (tm.isVittoria) {
-          const pts = ptsPerVitMap.get(`${tm.data}|${tm.torneo}|${tm.gara}`) ?? ptsPerVitMap.get(`${tm.data}|${tm.torneo}`);
-          if (pts !== void 0) {
-            tm.punti = pts;
-          }
-        } else {
-          tm.punti = 0;
-        }
-      } else if (!tm.isVittoria) {
-        tm.punti = 0;
-      }
-    }
-  }
-  return result;
-}
-function parseDettaglioAtleta(html, atletaId, partiteRanking) {
-  console.log(`[parseDettaglioAtleta] Inizio parsing scheda atleta ${atletaId}`);
-  const $ = cheerio5.load(html);
-  const $titolo = $("p.titolo").first();
-  const nomeRaw = $titolo.text().replace(/\s+/g, " ").trim();
-  console.debug(`[parseDettaglioAtleta] Nome rilevato: "${nomeRaw}"`);
-  const flagImg = $titolo.find("img.immagine").first();
-  const flagSrc = flagImg.attr("src") || "";
-  const flagMatch = flagSrc.match(/bandiere\/([A-Za-z0-9_]+)\.png/i);
-  const nazionalita = flagImg.attr("title") || (flagMatch ? flagMatch[1] : "IT");
-  const bandieraUrl = flagSrc.startsWith("http") ? flagSrc : `https://portale.fitet.org/images/bandiere/${flagMatch ? flagMatch[1] : "IT"}.png`;
-  const photoImg = $('img[src*="/atleti/"]').first();
-  const photoSrc = photoImg.attr("src") || "";
-  const photoMatch = photoSrc.match(/atleti\/(\d+)\.jpg/i);
-  const fotoId = photoMatch ? photoMatch[1] : atletaId || "";
-  const fotoUrl = fotoId && /^\d+$/.test(fotoId) ? `https://portale.fitet.org/images/atleti/${fotoId}.jpg` : "";
-  const getFieldValue = (label) => {
-    let result = "";
-    $("td").each((_, td) => {
-      const $td = $(td);
-      const text = $td.text().trim();
-      if (text.toLowerCase().includes(label.toLowerCase())) {
-        const nextTd = $td.next("td");
-        if (nextTd.length > 0) {
-          result = nextTd.text().replace(/\s+/g, " ").trim();
-          return false;
-        }
-      }
-    });
-    return result;
-  };
-  const dataNascitaRaw = getFieldValue("Dati di Nascita");
-  const dataNascitaMatch = dataNascitaRaw.match(/(\d{2}\/\d{2}\/\d{4})/);
-  const dataNascita = dataNascitaMatch ? dataNascitaMatch[1] : dataNascitaRaw;
-  const luogoNascita = dataNascitaRaw.replace(/.*?a\s*/i, "").trim();
-  const settore = getFieldValue("Settore Agonistico") || "Seniores";
-  const societa = formatSocietyName(getFieldValue("Societa' appartenenza") || getFieldValue("Societa") || "");
-  const regione = getFieldValue("Regione") || "";
-  const catRaw = getFieldValue("Categoria");
-  let categoria = catRaw;
-  let punti = 0;
-  const puntiMatch = catRaw.match(/punti\s*([\d\.,]+)/i);
-  if (puntiMatch) {
-    punti = parseItalianNumber(puntiMatch[1]);
-    categoria = catRaw.replace(/punti\s*[\d\.,]+/i, "").trim();
-  }
-  let stato = $(".style5").text().trim();
-  if (!stato) {
-    const classNum = $("p.classifica").text().trim();
-    stato = classNum ? `N. ${classNum}` : "Attivo";
-  }
-  const recordClassifica = getFieldValue("Record classifica");
-  const $riepilogoTable = $("#fragment-1 table").first();
-  let puntiIniziali = 0;
-  let puntiInizialiData = "";
-  let puntiTotali = 0;
-  let punteggioFinale = punti;
-  let partiteGiocate = 0;
-  let partiteVinte = 0;
-  let partitePerse = 0;
-  let percentualePositiva = 0;
-  if ($riepilogoTable.length > 0) {
-    const rows = $riepilogoTable.find("tr");
-    if (rows.length >= 2) {
-      const headerCells = $(rows[0]).find("td, th");
-      const dataCells = $(rows[1]).find("td");
-      const headers = headerCells.map((_, c) => $(c).text().replace(/\s+/g, " ").trim().toUpperCase()).get();
-      console.debug("[parseDettaglioAtleta] Intestazioni tabella riepilogo:", headers);
-      const findCol = (re, fallback) => {
-        const i = headers.findIndex((h) => re.test(h));
-        return i >= 0 ? i : fallback;
-      };
-      const hasProtezione = headers.some((h) => /PROTEZIONE/.test(h));
-      const offset = hasProtezione ? 1 : 0;
-      const colIniziali = findCol(/INIZIALI/, 0);
-      const colTotali = findCol(/PUNTI TOTALI/, 1);
-      const colFinale = findCol(/PUNTEGGIO FINALE/, 2 + offset);
-      const colGiocate = findCol(/GIOCATE/, 3 + offset);
-      const colVinte = findCol(/VINTE/, 4 + offset);
-      const colPerse = findCol(/PERSE/, 5 + offset);
-      const colPerc = findCol(/%/, 6 + offset);
-      if (dataCells.length >= 7) {
-        const initText = $(dataCells[colIniziali]).text().trim();
-        const initMatch = initText.match(/([\d\.,]+)\s*\[?\s*(\d{2}\/\d{2}\/\d{4})?/);
-        if (initMatch) {
-          puntiIniziali = parseItalianNumber(initMatch[1]);
-          puntiInizialiData = initMatch[2] || "";
-        }
-        puntiTotali = parseItalianNumber($(dataCells[colTotali]).text().trim());
-        punteggioFinale = parseItalianNumber($(dataCells[colFinale]).text().trim()) || punti;
-        partiteGiocate = parseInt($(dataCells[colGiocate]).text().trim(), 10) || 0;
-        partiteVinte = parseInt($(dataCells[colVinte]).text().trim(), 10) || 0;
-        partitePerse = parseInt($(dataCells[colPerse]).text().trim(), 10) || 0;
-        percentualePositiva = parseItalianNumber($(dataCells[colPerc]).text().trim().replace("%", ""));
-        console.log("[parseDettaglioAtleta] Riepilogo estratto:", {
-          puntiIniziali,
-          puntiTotali,
-          punteggioFinale,
-          giocate: partiteGiocate,
-          vinte: partiteVinte,
-          perse: partitePerse
-        });
-      } else {
-        console.warn(`[parseDettaglioAtleta] Celle insufficienti nel riepilogo (${dataCells.length})`);
-      }
-    }
-  } else {
-    console.warn("[parseDettaglioAtleta] Tabella #fragment-1 non trovata");
-  }
-  const storicoClassifica = [];
-  $("#fragment-4 table tr").each((idx, tr) => {
-    if (idx === 0) return;
-    const cells = $(tr).find("td");
-    if (cells.length < 4) return;
-    const data = $(cells[0]).text().trim();
-    if (!data.match(/\d{4}-\d{2}-\d{2}/) && !data.match(/\d{2}\/\d{2}\/\d{4}/)) return;
-    const posText = $(cells[1]).text().trim();
-    const posizione = posText ? parseInt(posText, 10) || null : null;
-    const pt = parseItalianNumber($(cells[2]).text().trim());
-    const cat = $(cells[3]).text().trim() || categoria;
-    storicoClassifica.push({
-      data,
-      punti: pt,
-      posizione,
-      categoria: cat
-    });
-  });
-  storicoClassifica.sort((a, b) => new Date(a.data).getTime() - new Date(b.data).getTime());
-  console.log(`[parseDettaglioAtleta] Rilevazioni storico classifica trovate: ${storicoClassifica.length}`);
-  const ultimoSnapshot = storicoClassifica.length > 0 ? storicoClassifica[storicoClassifica.length - 1] : null;
-  const puntiEffettivi = punteggioFinale || punti || (ultimoSnapshot ? ultimoSnapshot.punti : 0);
-  console.log(`[parseDettaglioAtleta] Completato parsing per ${nomeRaw || atletaId}. Punti finali: ${puntiEffettivi}`);
-  return {
-    id: atletaId,
-    anagrafica: {
-      nome: nomeRaw || `Atleta ${atletaId}`,
-      nazionalita,
-      bandieraUrl,
-      fotoId,
-      fotoUrl,
-      dataNascita,
-      luogoNascita,
-      settore,
-      societa,
-      regione,
-      categoria,
-      punti: puntiEffettivi,
-      stato,
-      recordClassifica
-    },
-    riepilogo: {
-      puntiIniziali,
-      puntiInizialiData,
-      puntiTotali,
-      punteggioFinale: puntiEffettivi,
-      partiteGiocate,
-      partiteVinte,
-      partitePerse,
-      percentualePositiva
-    },
-    storicoClassifica,
-    partiteRanking
-  };
-}
 
 // server/parsers/squadraParser.ts
 import * as cheerio6 from "cheerio";
@@ -6100,10 +6737,10 @@ var societyService = {
     return result.stagione;
   },
   async detectFromAthlete(atletaId, anno = DEFAULT_ANNO) {
-    let athlete = cacheService.get(`atleta_${atletaId}`);
+    const idClass = await getLatestIdClass(false, false);
+    let athlete = cacheService.get(`atleta_${atletaId}_c${idClass}`);
     if (!athlete) {
       try {
-        const idClass = await getLatestIdClass(false, false);
         const html = await FitetClient.fetchSchedaAtleta(atletaId, idClass);
         athlete = parseDettaglioAtleta(html, atletaId);
       } catch (err) {
@@ -6571,13 +7208,12 @@ function parseHeadToHead(html, atleta1Id, atleta2Id, fallbackAtleta1Nome, fallba
 
 // server/services/headToHeadService.ts
 var TTL_HEAD_TO_HEAD = 24 * 60 * 60 * 1e3;
-var DEFAULT_ID_CLASS2 = 248;
 var HeadToHeadService = class {
   /**
    * Recupera il confronto diretto (Testa a Testa) tra due atleti
    * Supporta sia ID federali che nomi atleti (risolti automaticamente)
    */
-  async getHeadToHead(atleta1, atleta2, idClass = DEFAULT_ID_CLASS2) {
+  async getHeadToHead(atleta1, atleta2, idClass = DEFAULT_ID_CLASS) {
     let id1 = atleta1.trim();
     let id2 = atleta2.trim();
     let name1 = "";
@@ -6623,7 +7259,7 @@ var HeadToHeadService = class {
    * Arricchisce gli incontri ranking (soprattutto gare di torneo)
    * incrociando i risultati dei set dal Testa a Testa
    */
-  async enrichRankingMatches(atletaId, partite, idClass = DEFAULT_ID_CLASS2) {
+  async enrichRankingMatches(atletaId, partite, idClass = DEFAULT_ID_CLASS) {
     if (!partite) return partite;
     const neededOpponents = /* @__PURE__ */ new Map();
     if (Array.isArray(partite.tornei)) {
@@ -8038,7 +8674,7 @@ async function generateAthleteStoryCard(athlete, theme = "panoramica", options) 
 }
 
 // server/services/youtubeSyncService.ts
-import { createClient as createClient6 } from "@supabase/supabase-js";
+import { createClient as createClient7 } from "@supabase/supabase-js";
 import dotenv5 from "dotenv";
 dotenv5.config();
 var YOUTUBE_CHANNELS = [
@@ -8118,7 +8754,7 @@ var YouTubeSyncService = class {
       return;
     }
     try {
-      this.supabase = createClient6(url, key, {
+      this.supabase = createClient7(url, key, {
         auth: {
           persistSession: false,
           autoRefreshToken: false
@@ -10258,7 +10894,7 @@ async function checkNewTorneiAndNotify(options = {}) {
 }
 
 // server/services/torneoRegistrationsService.ts
-import { createClient as createClient7 } from "@supabase/supabase-js";
+import { createClient as createClient8 } from "@supabase/supabase-js";
 var BASE_URL2 = "https://portale.fitet.org/risultati/tornei";
 var TABLE_NAME = "torneo_registrations";
 var UPSERT_CHUNK_SIZE = 500;
@@ -10286,7 +10922,7 @@ var TorneoRegistrationsService = class {
     const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY;
     if (url && key) {
       try {
-        this.supabase = createClient7(url, key, {
+        this.supabase = createClient8(url, key, {
           auth: { persistSession: false, autoRefreshToken: false }
         });
       } catch (err) {
@@ -10523,6 +11159,18 @@ async function runRankingCheck() {
       return null;
     })
   ]);
+  if (ranking?.changed) {
+    try {
+      cacheService.clear();
+      await Promise.all([
+        clearSupabaseUpstreamCache(),
+        bumpAppCacheVersion(`Nuova classifica FITeT ID_CLASS ${idClass}`)
+      ]);
+      console.log(`\u{1F9F9} [CronJobs] Nuova classifica ID_CLASS=${idClass}: cache globale invalidata.`);
+    } catch (err) {
+      console.warn("[CronJobs] Errore invalidazione cache al cambio classifica:", err);
+    }
+  }
   return {
     idClass,
     ranking,
@@ -11550,7 +12198,7 @@ app.use((req, res, next) => {
   if (req.path.startsWith("/api/") || req.path.startsWith("/admin")) {
     res.setHeader("X-Robots-Tag", "noindex, nofollow");
   }
-  if (req.path.startsWith("/api/push/") || req.path.startsWith("/api/videos/sync") || req.path === "/api/analytics" || req.path.startsWith("/admin") || isForceRefreshRequest(req)) {
+  if (req.path.startsWith("/api/push/") || req.path.startsWith("/api/videos/sync") || req.path.startsWith("/api/admin/") || req.path === "/api/analytics" || req.path === "/api/cache-version" || req.path.startsWith("/admin") || isForceRefreshRequest(req)) {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
     res.setHeader("CDN-Cache-Control", "no-store");
     return next();
@@ -11819,7 +12467,10 @@ async function getStatistiche(camId = DEFAULT_CAM_ID, forceRefresh = false, squa
     console.warn(`[AthleteResolver] Warning resolving athletes for CAM ${camId}:`, err);
   }
   const html = await FitetClient.fetchStatisticheAtleti(camId);
-  const mapping = athleteResolver.getMapping();
+  const mapping = {
+    ...athleteResolver.getMapping(),
+    ...athleteResolver.getChampionshipMapping(camId)
+  };
   const data = parseStatisticheAtleti(html, mapping);
   cacheService.set(cacheKey, data, TTL_STATISTICHE);
   return data;
@@ -11937,7 +12588,8 @@ app.get("/api/ranking", async (req, res) => {
     } else {
       url = `https://portale.fitet.org/risultati/new_rank/ranking_unica.php?SESSO=${sesso}&ID_CLASS=${idClass}&ZU=1&TIPO=${tipo}&SETT=${sett}&page=${page}&S=${s}&FQ=${fq}&G=${g}&V=${v}${pParam}`;
     }
-    const html = await FitetClient.fetchHtml(url, true);
+    const referer = `https://portale.fitet.org/risultati/new_rank/testaclassifica_auto.php?ID_CLASS=${idClass}&ID=1&PASS=20`;
+    const html = await FitetClient.fetchHtml(url, true, referer);
     const result = parseRankingHtml(html, sesso, page, comitId, catDef?.key || categoryKey || "generale");
     cacheService.set(cacheKey, result, 60 * 60 * 1e3);
     res.json(result);
@@ -12206,7 +12858,7 @@ app.get("/api/tornei/dettaglio", async (req, res) => {
     res.status(500).json({ error: "Errore nel recupero dei dettagli del torneo", details: error.message });
   }
 });
-async function resolveSingleIscrittoCurrentPoints(item) {
+async function resolveSingleIscrittoCurrentPoints(item, idClass) {
   const rawName = (item.nome || "").trim();
   if (!rawName) return { atletaId: null, puntiClassificaAttuale: null };
   const primaryName = rawName.includes("/") ? rawName.split("/")[0].trim() : rawName;
@@ -12217,12 +12869,13 @@ async function resolveSingleIscrittoCurrentPoints(item) {
   if (!atletaId) {
     return { atletaId: null, puntiClassificaAttuale: null };
   }
-  const ptsCacheKey = `atleta_pts_${atletaId}`;
+  const resolvedIdClass = idClass ?? await getLatestIdClass(false, false);
+  const ptsCacheKey = `atleta_pts_${atletaId}_c${resolvedIdClass}`;
   const cachedPts = cacheService.get(ptsCacheKey);
   if (typeof cachedPts === "number" && cachedPts > 0) {
     return { atletaId, puntiClassificaAttuale: cachedPts };
   }
-  const cachedAtleta = cacheService.get(`atleta_${atletaId}`);
+  const cachedAtleta = cacheService.get(`atleta_${atletaId}_c${resolvedIdClass}`);
   if (cachedAtleta) {
     const storico = cachedAtleta.storicoClassifica || [];
     const lastSnap = storico.length > 0 ? storico[storico.length - 1] : null;
@@ -12233,7 +12886,7 @@ async function resolveSingleIscrittoCurrentPoints(item) {
     }
   }
   try {
-    const html = await FitetClient.fetchSchedaAtleta(atletaId);
+    const html = await FitetClient.fetchSchedaAtleta(atletaId, resolvedIdClass);
     const parsed = parseDettaglioAtleta(html, atletaId);
     const storico = parsed.storicoClassifica || [];
     const lastSnap = storico.length > 0 ? storico[storico.length - 1] : null;
@@ -12249,12 +12902,13 @@ async function resolveSingleIscrittoCurrentPoints(item) {
 }
 async function enrichIscrittiWithCurrentRankingPoints(iscritti, timeBudgetMs = 2800, concurrency = 12) {
   if (!iscritti || iscritti.length === 0) return;
+  const idClass = await getLatestIdClass(false, false);
   const pendingIndices = [];
   for (let i = 0; i < iscritti.length; i++) {
     const item = iscritti[i];
     if (item.puntiClassificaAttuale && item.puntiClassificaAttuale > 0) continue;
     if (item.atletaId) {
-      const cachedPts = cacheService.get(`atleta_pts_${item.atletaId}`);
+      const cachedPts = cacheService.get(`atleta_pts_${item.atletaId}_c${idClass}`);
       if (typeof cachedPts === "number" && cachedPts > 0) {
         item.puntiClassificaAttuale = cachedPts;
         continue;
@@ -12269,7 +12923,7 @@ async function enrichIscrittiWithCurrentRankingPoints(iscritti, timeBudgetMs = 2
       while (cursor < pendingIndices.length) {
         const idx = pendingIndices[cursor++];
         const target = iscritti[idx];
-        const resolved = await resolveSingleIscrittoCurrentPoints(target);
+        const resolved = await resolveSingleIscrittoCurrentPoints(target, idClass);
         if (resolved.atletaId) target.atletaId = resolved.atletaId;
         if (resolved.puntiClassificaAttuale !== null) {
           target.puntiClassificaAttuale = resolved.puntiClassificaAttuale;
@@ -12619,9 +13273,15 @@ app.get("/api/tornei/gara", async (req, res) => {
 app.get("/api/atleta/:id", async (req, res) => {
   let { id } = req.params;
   const forceRefresh = isForceRefreshRequest(req);
+  const hintName = typeof req.query.name === "string" ? req.query.name.trim() : "";
+  const hintCamId = typeof req.query.camId === "string" ? req.query.camId.trim() : void 0;
+  const hintSocieta = typeof req.query.societa === "string" ? req.query.societa.trim() : void 0;
+  const hintRegione = typeof req.query.regione === "string" ? req.query.regione.trim() : void 0;
   if (!id || id === "null" || id === "undefined") {
     return res.status(400).json({ error: "ID atleta non valido" });
   }
+  let resolvedIdClass = await getLatestIdClass(forceRefresh);
+  let requestedName = null;
   if (!/^\d+$/.test(id)) {
     let cleanName = id;
     try {
@@ -12629,14 +13289,33 @@ app.get("/api/atleta/:id", async (req, res) => {
     } catch {
     }
     cleanName = cleanName.trim();
-    const resolvedId = await athleteResolver.resolveAthleteId(cleanName);
-    if (resolvedId) {
-      id = resolvedId;
+    requestedName = cleanName;
+    const resolution = await athleteResolver.resolveAthleteCandidates(cleanName, {
+      idClass: resolvedIdClass,
+      camId: hintCamId,
+      societa: hintSocieta,
+      regione: hintRegione,
+      forceProbe: forceRefresh
+    });
+    if (resolution.resolvedId) {
+      id = resolution.resolvedId;
+    } else if (resolution.isAmbiguous && resolution.activeCandidates.length >= 2) {
+      res.setHeader("Cache-Control", "no-store");
+      return res.status(409).json({
+        ambiguous: true,
+        query: cleanName,
+        error: `Trovati ${resolution.activeCandidates.length} atleti attivi con il nome "${cleanName}"`,
+        candidates: resolution.activeCandidates
+      });
     } else {
-      return res.status(404).json({ error: `Impossibile risolvere ID federale per "${cleanName}"` });
+      return res.status(404).json({
+        error: `Impossibile risolvere ID federale per "${cleanName}"`,
+        notFound: true,
+        id: cleanName
+      });
     }
   }
-  const cacheKey = `atleta_${id}`;
+  const cacheKey = `atleta_${id}_c${resolvedIdClass}`;
   try {
     if (!forceRefresh) {
       const cached = cacheService.get(cacheKey);
@@ -12680,8 +13359,7 @@ app.get("/api/atleta/:id", async (req, res) => {
         return res.json(cached);
       }
     }
-    let resolvedIdClass = await getLatestIdClass();
-    const html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
+    let html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
     let partiteRanking = void 0;
     let iframeUrl = extractRankingIframeUrl(html);
     if (iframeUrl) {
@@ -12695,16 +13373,67 @@ app.get("/api/atleta/:id", async (req, res) => {
         console.warn(`Could not fetch ranking matches iframe for athlete ${id}:`, iframeErr);
       }
     }
-    const atleta = parseDettaglioAtleta(html, id, partiteRanking);
-    const hasRealName = Boolean(
+    let atleta = parseDettaglioAtleta(html, id, partiteRanking);
+    let hasRealName = Boolean(
       atleta?.anagrafica?.nome && !/^Atleta\s+\d+$/i.test(atleta.anagrafica.nome.trim())
     );
     if (!hasRealName) {
-      return res.status(404).json({
-        error: "Atleta non trovato sul portale FITeT",
-        notFound: true,
-        id
-      });
+      const lookupName = requestedName || hintName;
+      if (lookupName) {
+        athleteResolver.invalidateMappingId(lookupName, id);
+        const homonymRes = await athleteResolver.resolveAthleteCandidates(lookupName, {
+          idClass: resolvedIdClass,
+          camId: hintCamId,
+          societa: hintSocieta,
+          regione: hintRegione,
+          excludeId: id,
+          forceProbe: true
+        });
+        if (requestedName && homonymRes.resolvedId && homonymRes.resolvedId !== id) {
+          id = homonymRes.resolvedId;
+          html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
+          partiteRanking = void 0;
+          iframeUrl = extractRankingIframeUrl(html);
+          if (iframeUrl) {
+            try {
+              const iframeHtml = await FitetClient.fetchHtml(iframeUrl, false);
+              partiteRanking = parsePartiteRanking(iframeHtml, id);
+              enrichPartiteRankingOpponentIds(partiteRanking);
+              const idClassMatch = iframeUrl.match(/\/html\/(\d+)\//i);
+              if (idClassMatch) resolvedIdClass = parseInt(idClassMatch[1], 10);
+            } catch (iframeErr) {
+              console.warn(`Could not fetch ranking matches iframe for athlete ${id}:`, iframeErr);
+            }
+          }
+          atleta = parseDettaglioAtleta(html, id, partiteRanking);
+          hasRealName = Boolean(
+            atleta?.anagrafica?.nome && !/^Atleta\s+\d+$/i.test(atleta.anagrafica.nome.trim())
+          );
+        } else if (requestedName && homonymRes.isAmbiguous && homonymRes.activeCandidates.length >= 2) {
+          res.setHeader("Cache-Control", "no-store");
+          return res.status(409).json({
+            ambiguous: true,
+            query: requestedName,
+            error: `Trovati ${homonymRes.activeCandidates.length} atleti attivi con il nome "${requestedName}"`,
+            candidates: homonymRes.activeCandidates
+          });
+        } else if (homonymRes.activeCandidates.length > 0) {
+          return res.status(404).json({
+            error: "Atleta non trovato sul portale FITeT",
+            notFound: true,
+            id,
+            query: lookupName,
+            homonyms: homonymRes.activeCandidates
+          });
+        }
+      }
+      if (!hasRealName) {
+        return res.status(404).json({
+          error: "Atleta non trovato sul portale FITeT",
+          notFound: true,
+          id
+        });
+      }
     }
     const campRanking = partiteRanking?.campionato || [];
     const { playedCamps, athleteSesso } = resolveAthleteChampionshipsFromRanking(
@@ -12742,7 +13471,7 @@ app.get("/api/atleta/:id", async (req, res) => {
     }
     const isHollow = !atleta || !atleta.anagrafica || atleta.anagrafica.nome?.startsWith("Atleta ") || atleta.anagrafica.punti === 0 && (!atleta.storicoClassifica || atleta.storicoClassifica.length === 0);
     if (!isHollow) {
-      cacheService.set(cacheKey, atleta, TTL_ATLETA);
+      cacheService.set(`atleta_${id}_c${resolvedIdClass}`, atleta, TTL_ATLETA);
     }
     res.json(atleta);
   } catch (error) {
@@ -12800,7 +13529,9 @@ app.get("/api/search-atleta", async (req, res) => {
         fotoUrl: `https://portale.fitet.org/images/atleti/${r.id}.jpg`
       };
     });
-    res.json(enriched);
+    const idClass = await getLatestIdClass(false, false).catch(() => void 0);
+    const withHomonyms = await athleteResolver.enrichSearchHomonyms(enriched, idClass);
+    res.json(withHomonyms);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -12826,8 +13557,9 @@ app.get("/api/search-atleta-scelta", async (req, res) => {
       tessera: null,
       fotoUrl: `https://portale.fitet.org/images/atleti/${atleta.id}.jpg`
     }));
-    cacheService.set(cacheKey, enriched, TTL_RICERCA_ATLETA);
-    res.json(enriched);
+    const withHomonyms = await athleteResolver.enrichSearchHomonyms(enriched, idClass);
+    cacheService.set(cacheKey, withHomonyms, TTL_RICERCA_ATLETA);
+    res.json(withHomonyms);
   } catch (error) {
     console.warn(`[search-atleta-scelta] Fallback autocomplete per "${query}":`, error?.message || error);
     try {
@@ -13080,7 +13812,9 @@ app.get("/api/atleta-campionato-partite", async (req, res) => {
       atletaId = resolved;
     }
   }
-  const cachedAtleta = cacheService.get(`atleta_${atletaId}`);
+  const latestIdClass = await getLatestIdClass(false, false);
+  const atletaCacheKey = `atleta_${atletaId}_c${latestIdClass}`;
+  const cachedAtleta = cacheService.get(atletaCacheKey);
   if (!atletaNome && cachedAtleta?.anagrafica?.nome) {
     atletaNome = cachedAtleta.anagrafica.nome;
   }
@@ -13127,7 +13861,7 @@ app.get("/api/atleta-campionato-partite", async (req, res) => {
         };
         cachedAtleta.campionatoAttuale = campEntry;
         cachedAtleta.campionatiGiocati = [campEntry];
-        cacheService.set(`atleta_${atletaId}`, cachedAtleta, TTL_ATLETA);
+        cacheService.set(atletaCacheKey, cachedAtleta, TTL_ATLETA);
       }
     } else {
       return res.json({ matches: [], squadra: null });
@@ -13374,7 +14108,8 @@ app.post("/api/push/subscribe", async (req, res) => {
       parsedCamIds.unshift(primaryCamId);
     }
     if (playerId && parsedCamIds.length === 0) {
-      const cachedAthlete = cacheService.get(`atleta_${playerId}`);
+      const latestIdClass = await getLatestIdClass(false, false);
+      const cachedAthlete = cacheService.get(`atleta_${playerId}_c${latestIdClass}`);
       if (cachedAthlete?.campionatiGiocati?.length) {
         for (const c of cachedAthlete.campionatiGiocati) {
           if (c.camId && !parsedCamIds.includes(c.camId)) {
@@ -13645,12 +14380,12 @@ app.get("/api/videos", async (req, res) => {
   }
 });
 async function getOrFetchAthlete(id) {
-  const cacheKey = `atleta_${id}`;
+  const resolvedIdClass = await getLatestIdClass(false, false);
+  const cacheKey = `atleta_${id}_c${resolvedIdClass}`;
   const cached = cacheService.get(cacheKey);
   const isHollow = !cached || !cached.anagrafica || cached.anagrafica.nome?.startsWith("Atleta ") || cached.anagrafica.punti === 0 && (!cached.storicoClassifica || cached.storicoClassifica.length === 0);
   if (cached && !isHollow) return cached;
   try {
-    let resolvedIdClass = await getLatestIdClass();
     const html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
     let partiteRanking = void 0;
     let iframeUrl = extractRankingIframeUrl(html);
@@ -14000,6 +14735,46 @@ app.post("/api/click", express.text({ type: "text/plain" }), async (req, res) =>
   res.setHeader("Cache-Control", "no-store");
   return res.status(200).json({ ok: true });
 });
+app.get("/api/cache-version", async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.setHeader("CDN-Cache-Control", "no-store");
+  try {
+    const state = await getAppCacheVersion(false);
+    return res.json(state);
+  } catch (err) {
+    return res.status(500).json({ error: err?.message || "Errore lettura cache version" });
+  }
+});
+app.post("/api/admin/clear-cache", requireAnalyticsBasicAuth, async (req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.setHeader("CDN-Cache-Control", "no-store");
+  res.setHeader("X-Robots-Tag", "noindex, nofollow");
+  const reason = typeof req.body?.reason === "string" && req.body.reason.trim() ? req.body.reason.trim().slice(0, 140) : "Pulizia manuale da Admin";
+  try {
+    cacheService.clear();
+    ogCardCache.clear();
+    athleteResolver.reloadMapping();
+    const [supabaseResult, cacheVersion] = await Promise.all([
+      clearSupabaseUpstreamCache(),
+      bumpAppCacheVersion(reason)
+    ]);
+    console.log(
+      `\u{1F9F9} [AdminCacheClear] Cache svuotata (Supabase deleted=${supabaseResult.deleted}, version=${cacheVersion.version}, reason="${reason}")`
+    );
+    return res.json({
+      success: true,
+      supabaseDeleted: supabaseResult.deleted,
+      supabaseConfigured: supabaseResult.configured,
+      cacheVersion,
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  } catch (err) {
+    console.error("[AdminCacheClear] Errore durante lo svuotamento cache:", err);
+    return res.status(500).json({
+      error: err?.message || "Errore durante lo svuotamento della cache"
+    });
+  }
+});
 app.get("/api/analytics", requireAnalyticsBasicAuth, async (req, res) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
   res.setHeader("CDN-Cache-Control", "no-store");
@@ -14007,8 +14782,11 @@ app.get("/api/analytics", requireAnalyticsBasicAuth, async (req, res) => {
   try {
     const requestedDays = Number(req.query.days);
     const days = requestedDays === 7 ? 7 : 30;
-    const summary = await analyticsService.getAnalytics(days);
-    return res.json(summary);
+    const [summary, cacheVersion] = await Promise.all([
+      analyticsService.getAnalytics(days),
+      getAppCacheVersion(false)
+    ]);
+    return res.json({ ...summary, cacheVersion });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Errore caricamento analytics";
     return res.status(500).json({ error: message });

@@ -1,7 +1,7 @@
 import './AtletaModal.css';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { DettaglioAtleta, PartitaCampionatoAtleta } from '../types/fitet';
+import { DettaglioAtleta, PartitaCampionatoAtleta, AthleteHomonymCandidate } from '../types/fitet';
 import { fetchAtleta, fetchAtletaCampionatoPartite, fetchHeadToHead, type SocietaLookupContext } from '../services/api';
 import { RatingChart } from './RatingChart';
 import { HeadToHeadModal } from './HeadToHeadModal';
@@ -15,7 +15,7 @@ import { AthleteAvatar } from './AthleteAvatar';
 import { MatchDetailModal, type MatchDetailItem } from './MatchDetailModal';
 import { aggregateAthleteMatchStats } from '../utils/aggregateAthleteStats';
 import { AthleteStoryModal } from './AthleteStoryModal';
-import { AthleteNotFoundState } from './AthleteNotFoundState';
+import { AthleteNotFoundState, AthleteHomonymPicker } from './AthleteNotFoundState';
 import { useModalTransition } from '../utils/useModalTransition';
 import { getMyPlayerId, getMyPlayerName } from '../utils/myProfile';
 import {
@@ -97,6 +97,11 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
   isPreviewRef.current = isPreview;
   const expandSourceRectRef = useRef<{ top: number; height: number } | null>(null);
 
+  const [activeAtletaId, setActiveAtletaId] = useState<string>(atletaId);
+  useEffect(() => {
+    setActiveAtletaId(atletaId);
+  }, [atletaId]);
+
   const [atleta, setAtleta] = useState<DettaglioAtleta | null>(null);
   const currentAtletaRef = useRef<DettaglioAtleta | null>(null);
   currentAtletaRef.current = atleta;
@@ -105,12 +110,18 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState<boolean>(false);
+  const [notFoundHomonyms, setNotFoundHomonyms] = useState<AthleteHomonymCandidate[]>([]);
+  const [notFoundQuery, setNotFoundQuery] = useState<string | undefined>(undefined);
+  const [ambiguousState, setAmbiguousState] = useState<{
+    query: string;
+    candidates: AthleteHomonymCandidate[];
+  } | null>(null);
   const [isPhotoZoomOpen, setIsPhotoZoomOpen] = useState<boolean>(false);
   const [viewsCount, setViewsCount] = useState<number>(0);
   const lastTrackedKeyRef = useRef<string | null>(null);
   const photoImgRef = useRef<HTMLImageElement>(null);
 
-  const effectiveId = atleta?.id || (/^\d+$/.test(atletaId) ? atletaId : null);
+  const effectiveId = atleta?.id || (/^\d+$/.test(activeAtletaId) ? activeAtletaId : null);
   const athletePhoto =
     atleta?.anagrafica?.fotoUrl ||
     (effectiveId ? `https://portale.fitet.org/images/atleti/${effectiveId}.jpg` : null);
@@ -586,17 +597,32 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     }
   };
 
+  const handleSelectHomonym = (cand: AthleteHomonymCandidate) => {
+    setAmbiguousState(null);
+    setNotFound(false);
+    setNotFoundHomonyms([]);
+    setNotFoundQuery(undefined);
+    setError(null);
+    setActiveAtletaId(cand.id);
+    if (!isPreviewRef.current && onResolveAthlete) {
+      onResolveAthlete(cand.id, cand.nome);
+    }
+  };
+
   useEffect(() => {
     let isMounted = true;
 
     // Se l'atleta corrente è già caricato e corrisponde all'ID o al nome richiesto (es. espansione da preview a full con "Mostra altri dati"),
     // NON resettare l'atleta e non ricaricare/distruggere l'interfaccia e la foto già a schermo.
     const existing = currentAtletaRef.current;
+    const isNumericTarget = /^\d+$/.test(activeAtletaId.trim());
     const isSameAthlete = Boolean(
       existing &&
-      (existing.id === atletaId ||
-        (existing.anagrafica?.nome && athleteName && existing.anagrafica.nome.toLowerCase() === athleteName.toLowerCase()) ||
-        (existing.id && atletaId && existing.id.toLowerCase() === atletaId.toLowerCase()))
+      (existing.id === activeAtletaId ||
+        (!isNumericTarget &&
+          existing.anagrafica?.nome &&
+          athleteName &&
+          existing.anagrafica.nome.toLowerCase() === athleteName.toLowerCase()))
     );
 
     if (isSameAthlete && existing) {
@@ -610,6 +636,9 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     setAtleta(null);
     setError(null);
     setNotFound(false);
+    setNotFoundHomonyms([]);
+    setNotFoundQuery(undefined);
+    setAmbiguousState(null);
     setCampionatoPartite(null);
     setSquadraCampionato(null);
 
@@ -714,11 +743,11 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     };
 
     // Recupera anagrafica atleta e poi coordina il caricamento partite
-    fetchAtleta(atletaId)
+    fetchAtleta(activeAtletaId, false, { name: athleteName, camId })
       .then((data) => {
         if (!isMounted) return;
 
-        const isHollow = !data || !isValidAthleteHistoryName(data.anagrafica?.nome, data.id || atletaId);
+        const isHollow = !data || !isValidAthleteHistoryName(data.anagrafica?.nome, data.id || activeAtletaId);
         if (isHollow) {
           setAtleta(null);
           setNotFound(true);
@@ -730,6 +759,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
 
         setAtleta(data);
         setNotFound(false);
+        setAmbiguousState(null);
         setLoading(false);
 
         const storico = data.storicoClassifica || [];
@@ -767,7 +797,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
 
         const athleteActualCamId = data.campionatoAttuale ? String(data.campionatoAttuale.camId) : undefined;
         const playedCamIds = (data.campionatiGiocati || []).map((c) => String(c.camId));
-        const targetId = data.id || atletaId;
+        const targetId = data.id || activeAtletaId;
         const targetName = data.anagrafica?.nome || athleteName || '';
 
         // Carica partite gestendo il mismatch tra camId esterno e campionato reale dell'atleta
@@ -782,9 +812,20 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
       })
       .catch((err) => {
         if (isMounted) {
-          if (err?.notFound || err?.status === 404) {
+          if (err?.ambiguous || err?.status === 409) {
             setAtleta(null);
+            setNotFound(false);
+            setError(null);
+            setAmbiguousState({
+              query: err.query || athleteName || activeAtletaId,
+              candidates: Array.isArray(err.candidates) ? err.candidates : [],
+            });
+          } else if (err?.notFound || err?.status === 404) {
+            setAtleta(null);
+            setAmbiguousState(null);
             setNotFound(true);
+            setNotFoundHomonyms(Array.isArray(err.homonyms) ? err.homonyms : []);
+            setNotFoundQuery(err.query || athleteName);
             setError(null);
           } else {
             setError(err.message || 'Impossibile caricare i dati atleta');
@@ -797,7 +838,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [atletaId, camId, athleteName]);
+  }, [activeAtletaId, camId, athleteName]);
 
   // Sincronizzazione automatica del tab delle partite tra Girone Corrente e Tutte le Partite Ranking
   useEffect(() => {
@@ -816,11 +857,12 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     setRefreshing(true);
     setError(null);
     setNotFound(false);
+    setAmbiguousState(null);
     try {
-      const targetId = atleta?.id || atletaId;
+      const targetId = atleta?.id || activeAtletaId;
       const targetName = atleta?.anagrafica?.nome || athleteName;
 
-      const freshData = await fetchAtleta(targetId, true);
+      const freshData = await fetchAtleta(targetId, true, { name: targetName, camId });
       const isHollow = !freshData || !isValidAthleteHistoryName(freshData.anagrafica?.nome, freshData.id || targetId);
       if (isHollow) {
         setAtleta(null);
@@ -889,9 +931,18 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
         setMatchTab('ranking');
       }
     } catch (err: any) {
-      if (err?.notFound || err?.status === 404) {
+      if (err?.ambiguous || err?.status === 409) {
+        setAtleta(null);
+        setNotFound(false);
+        setAmbiguousState({
+          query: err.query || athleteName || activeAtletaId,
+          candidates: Array.isArray(err.candidates) ? err.candidates : [],
+        });
+      } else if (err?.notFound || err?.status === 404) {
         setAtleta(null);
         setNotFound(true);
+        setNotFoundHomonyms(Array.isArray(err.homonyms) ? err.homonyms : []);
+        setNotFoundQuery(err.query || athleteName);
       } else {
         console.warn('Errore refresh atleta:', err);
       }
@@ -1006,7 +1057,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
 
   if (typeof document === 'undefined') return null;
 
-  const isCompactState = !isPreview && !loading && (notFound || Boolean(error));
+  const isCompactState = !isPreview && !loading && (notFound || Boolean(error) || Boolean(ambiguousState));
 
   return createPortal(
     <div
@@ -1385,9 +1436,21 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
             </div>
           )}
 
+          {ambiguousState && !loading && (
+            <AthleteHomonymPicker
+              query={ambiguousState.query}
+              candidates={ambiguousState.candidates}
+              onSelect={handleSelectHomonym}
+              onClose={requestClose}
+            />
+          )}
+
           {notFound && !loading && (
             <AthleteNotFoundState
-              atletaId={atletaId}
+              atletaId={activeAtletaId}
+              queryName={notFoundQuery || athleteName}
+              homonyms={notFoundHomonyms}
+              onSelectHomonym={handleSelectHomonym}
               onClose={requestClose}
               onRetry={handleRefresh}
               retrying={refreshing}
@@ -2451,7 +2514,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
         </div>
 
         {/* Footer Bar in modal preview with "Mostra altri dati" button */}
-        {isPreview && !notFound && !error && (
+        {isPreview && !notFound && !error && !ambiguousState && (
           <div className="halfatleta-footer-bar">
             <button
               type="button"

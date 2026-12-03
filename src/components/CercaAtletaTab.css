@@ -274,6 +274,31 @@
   text-overflow: ellipsis;
 }
 
+.cerca-atleta-card.is-inactive {
+  opacity: 0.68;
+}
+
+.cerca-atleta-card.is-inactive:hover {
+  opacity: 0.92;
+}
+
+.cerca-atleta-badge.inactive-badge {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--text-muted, #64748b);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.cerca-atleta-badge.points-badge {
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+  border-color: rgba(16, 185, 129, 0.25);
+  font-weight: 600;
+}
+
+[data-theme="dark"] .cerca-atleta-badge.points-badge {
+  color: #34d399;
+}
+
 /* Card Action Arrow */
 .cerca-atleta-action {
   color: var(--text-muted, #cbd5e1);

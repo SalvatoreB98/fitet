@@ -344,7 +344,7 @@ export const CercaAtletaTab: React.FC<CercaAtletaTabProps> = ({
             return (
               <div
                 key={atleta.id}
-                className="cerca-atleta-card"
+                className={`cerca-atleta-card ${atleta.isActive === false ? 'is-inactive' : ''}`}
                 onClick={() => onOpenAtletaModal(atleta.id, atleta.value)}
                 role="button"
                 tabIndex={0}
@@ -380,6 +380,26 @@ export const CercaAtletaTab: React.FC<CercaAtletaTabProps> = ({
                     }}
                   />
                   <div className="cerca-atleta-badges">
+                    {atleta.isActive === false && (
+                      <span className="cerca-atleta-badge inactive-badge" title="Nessuna scheda attiva nella classifica corrente">
+                        <i className="bi bi-clock-history"></i> Non in classifica
+                      </span>
+                    )}
+                    {atleta.societa && (
+                      <span className="cerca-atleta-badge team-badge" title={atleta.societa}>
+                        <i className="bi bi-shield-shaded"></i> {atleta.societa}
+                      </span>
+                    )}
+                    {atleta.regione && (
+                      <span className="cerca-atleta-badge">
+                        <i className="bi bi-geo-alt-fill"></i> {atleta.regione}
+                      </span>
+                    )}
+                    {typeof atleta.punti === 'number' && atleta.punti > 0 && (
+                      <span className="cerca-atleta-badge points-badge">
+                        {atleta.punti.toLocaleString('it-IT')} pt
+                      </span>
+                    )}
                     {atleta.dataNascita && (
                       <span className="cerca-atleta-badge">
                         <i className="bi bi-calendar3"></i> {atleta.dataNascita}

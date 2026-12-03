@@ -1,4 +1,7 @@
 import { getLatestIdClass } from './rankingClassService';
+import { cacheService } from './cacheService';
+import { clearSupabaseUpstreamCache } from './fitetClient';
+import { bumpAppCacheVersion } from './cacheVersionService';
 import {
     notifyRankingChangeIfNeeded,
     type RankingChangeResult,
@@ -55,6 +58,21 @@ export async function runRankingCheck(): Promise<RankingCheckResult> {
             return null;
         }),
     ]);
+
+    // Se è uscita una nuova classifica FITeT (cambio ID_CLASS), svuota automaticamente
+    // tutte le cache server/Supabase e aggiorna il flag per i client.
+    if (ranking?.changed) {
+        try {
+            cacheService.clear();
+            await Promise.all([
+                clearSupabaseUpstreamCache(),
+                bumpAppCacheVersion(`Nuova classifica FITeT ID_CLASS ${idClass}`),
+            ]);
+            console.log(`🧹 [CronJobs] Nuova classifica ID_CLASS=${idClass}: cache globale invalidata.`);
+        } catch (err) {
+            console.warn('[CronJobs] Errore invalidazione cache al cambio classifica:', err);
+        }
+    }
 
     return {
         idClass,

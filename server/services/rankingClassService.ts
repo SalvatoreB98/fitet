@@ -1,12 +1,12 @@
-import { FitetClient } from './fitetClient';
+import { FitetClient, withFitetCacheBypass } from './fitetClient';
 import { cacheService } from './cacheService';
 import { notifyRankingChangeIfNeeded } from './pushService';
 
-export const DEFAULT_ID_CLASS = 248;
+export const DEFAULT_ID_CLASS = 249;
 
 /**
  * Rileva dinamicamente l'ID_CLASS della classifica più recente da portale.fitet.org/menu.php.
- * Quando esce il mese nuovo (es. 249, 250...), viene rilevato automaticamente senza modifiche al codice.
+ * Quando esce il mese nuovo (es. 250, 251...), viene rilevato automaticamente senza modifiche al codice.
  * Se non disponibile o in caso di errore, fa fallback sicuro su DEFAULT_ID_CLASS.
  */
 export async function getLatestIdClass(
@@ -21,7 +21,9 @@ export async function getLatestIdClass(
         }
     }
     try {
-        const html = await FitetClient.fetchHtml('https://portale.fitet.org/menu.php');
+        const html = forceRefresh
+            ? await withFitetCacheBypass(() => FitetClient.fetchHtml('https://portale.fitet.org/menu.php'))
+            : await FitetClient.fetchHtml('https://portale.fitet.org/menu.php');
         const match = html.match(/testaclassifica_auto\.php\?ID_CLASS=(\d+)/i);
         if (match && match[1]) {
             const detected = parseInt(match[1], 10);

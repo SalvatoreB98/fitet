@@ -20,6 +20,10 @@ import {
   consumePendingNotificationNavigation,
   navigateToNotificationUrl,
 } from './utils/notificationNavigation';
+import {
+  syncClientCacheOnLanding,
+  initBackgroundCacheVersionCheck,
+} from './utils/cacheSync';
 
 // Se dopo un nuovo deploy un chunk lazy vecchio non esiste più sul server,
 // ricarica una sola volta la pagina per scaricare il nuovo index.html e i nuovi asset.
@@ -58,17 +62,26 @@ registerServiceWorker().catch(() => undefined);
 initDelegatedClickTracking();
 
 async function bootstrap(): Promise<void> {
-  // Su alcune piattaforme (es. PWA iOS) il click sulla notifica apre lo
-  // start_url: recuperiamo l'URL reale salvato dal service worker prima di
-  // inizializzare lo stato della SPA.
-  try {
-    const pendingUrl = await consumePendingNotificationNavigation();
-    if (pendingUrl) {
-      navigateToNotificationUrl(pendingUrl, 'replace');
-    }
-  } catch {
-    // Ignora: l'app deve avviarsi comunque.
-  }
+  // 1. Controlla all'atterraggio se il server ha invalidato la cache (es. nuove classifiche):
+  //    in tal caso svuota localStorage/sessionStorage dei dati cachati prima del mount di React.
+  await Promise.all([
+    syncClientCacheOnLanding({ timeoutMs: 2200, reloadIfChanged: false }),
+    (async () => {
+      // Su alcune piattaforme (es. PWA iOS) il click sulla notifica apre lo
+      // start_url: recuperiamo l'URL reale salvato dal service worker prima di
+      // inizializzare lo stato della SPA.
+      try {
+        const pendingUrl = await consumePendingNotificationNavigation();
+        if (pendingUrl) {
+          navigateToNotificationUrl(pendingUrl, 'replace');
+        }
+      } catch {
+        // Ignora: l'app deve avviarsi comunque.
+      }
+    })(),
+  ]);
+
+  initBackgroundCacheVersionCheck();
 
   ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
     <React.StrictMode>

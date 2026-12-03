@@ -4,8 +4,9 @@ import cors from 'cors';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
-import { FitetClient, withFitetCacheBypass } from './services/fitetClient';
+import { FitetClient, withFitetCacheBypass, clearSupabaseUpstreamCache } from './services/fitetClient';
 import { cacheService } from './services/cacheService';
+import { getAppCacheVersion, bumpAppCacheVersion } from './services/cacheVersionService';
 import { viewsService } from './services/viewsService';
 import { analyticsService, normalizeAnalyticsPagePath } from './services/analyticsService';
 import {
@@ -171,11 +172,13 @@ app.use((req, res, next) => {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     }
 
-    // Cron jobs, sincronizzazioni video, analytics admin e richieste con force refresh: non devono MAI essere cachati
+    // Cron jobs, sincronizzazioni video, analytics admin, cache-version e richieste con force refresh: non devono MAI essere cachati
     if (
         req.path.startsWith('/api/push/') ||
         req.path.startsWith('/api/videos/sync') ||
+        req.path.startsWith('/api/admin/') ||
         req.path === '/api/analytics' ||
+        req.path === '/api/cache-version' ||
         req.path.startsWith('/admin') ||
         isForceRefreshRequest(req)
     ) {
@@ -558,7 +561,10 @@ async function getStatistiche(camId = DEFAULT_CAM_ID, forceRefresh = false, squa
     }
 
     const html = await FitetClient.fetchStatisticheAtleti(camId);
-    const mapping = athleteResolver.getMapping();
+    const mapping = {
+        ...athleteResolver.getMapping(),
+        ...athleteResolver.getChampionshipMapping(camId),
+    };
     const data = parseStatisticheAtleti(html, mapping);
     cacheService.set(cacheKey, data, TTL_STATISTICHE);
     return data;
@@ -675,7 +681,7 @@ app.get('/api/ranking', async (req, res) => {
     const comit = req.query.comit ? String(req.query.comit).trim() : '';
     const forceRefresh = isForceRefreshRequest(req);
 
-    // Rileva automaticamente l'ID classifica attuale (es. 248, 249...), consentendo override via query param
+    // Rileva automaticamente l'ID classifica attuale (es. 249, 250...), consentendo override via query param
     const idClass = req.query.idClass ? parseInt(req.query.idClass as string, 10) : await getLatestIdClass(forceRefresh);
 
     // Category / Filter parameters
@@ -709,7 +715,8 @@ app.get('/api/ranking', async (req, res) => {
             url = `https://portale.fitet.org/risultati/new_rank/ranking_unica.php?SESSO=${sesso}&ID_CLASS=${idClass}&ZU=1&TIPO=${tipo}&SETT=${sett}&page=${page}&S=${s}&FQ=${fq}&G=${g}&V=${v}${pParam}`;
         }
 
-        const html = await FitetClient.fetchHtml(url, true);
+        const referer = `https://portale.fitet.org/risultati/new_rank/testaclassifica_auto.php?ID_CLASS=${idClass}&ID=1&PASS=20`;
+        const html = await FitetClient.fetchHtml(url, true, referer);
         const result = parseRankingHtml(html, sesso, page, comitId, catDef?.key || categoryKey || 'generale');
 
         cacheService.set(cacheKey, result, 60 * 60 * 1000); // 1 hour TTL
@@ -1047,10 +1054,13 @@ app.get('/api/tornei/dettaglio', async (req, res) => {
 });
 
 // Helper: risolve i punti della classifica attuale in vigore per un singolo iscritto a un torneo
-async function resolveSingleIscrittoCurrentPoints(item: {
-    nome: string;
-    atletaId?: string | null;
-}): Promise<{ atletaId: string | null; puntiClassificaAttuale: number | null }> {
+async function resolveSingleIscrittoCurrentPoints(
+    item: {
+        nome: string;
+        atletaId?: string | null;
+    },
+    idClass?: number
+): Promise<{ atletaId: string | null; puntiClassificaAttuale: number | null }> {
     const rawName = (item.nome || '').trim();
     if (!rawName) return { atletaId: null, puntiClassificaAttuale: null };
 
@@ -1065,13 +1075,14 @@ async function resolveSingleIscrittoCurrentPoints(item: {
         return { atletaId: null, puntiClassificaAttuale: null };
     }
 
-    const ptsCacheKey = `atleta_pts_${atletaId}`;
+    const resolvedIdClass = idClass ?? await getLatestIdClass(false, false);
+    const ptsCacheKey = `atleta_pts_${atletaId}_c${resolvedIdClass}`;
     const cachedPts = cacheService.get<number>(ptsCacheKey);
     if (typeof cachedPts === 'number' && cachedPts > 0) {
         return { atletaId, puntiClassificaAttuale: cachedPts };
     }
 
-    const cachedAtleta = cacheService.get<any>(`atleta_${atletaId}`);
+    const cachedAtleta = cacheService.get<any>(`atleta_${atletaId}_c${resolvedIdClass}`);
     if (cachedAtleta) {
         const storico = cachedAtleta.storicoClassifica || [];
         const lastSnap = storico.length > 0 ? storico[storico.length - 1] : null;
@@ -1087,7 +1098,7 @@ async function resolveSingleIscrittoCurrentPoints(item: {
     }
 
     try {
-        const html = await FitetClient.fetchSchedaAtleta(atletaId);
+        const html = await FitetClient.fetchSchedaAtleta(atletaId, resolvedIdClass);
         const parsed = parseDettaglioAtleta(html, atletaId);
         const storico = parsed.storicoClassifica || [];
         const lastSnap = storico.length > 0 ? storico[storico.length - 1] : null;
@@ -1116,6 +1127,8 @@ async function enrichIscrittiWithCurrentRankingPoints(
 ): Promise<void> {
     if (!iscritti || iscritti.length === 0) return;
 
+    const idClass = await getLatestIdClass(false, false);
+
     // 1. Popola subito da cache in-memory a costo 0ms
     const pendingIndices: number[] = [];
     for (let i = 0; i < iscritti.length; i++) {
@@ -1123,7 +1136,7 @@ async function enrichIscrittiWithCurrentRankingPoints(
         if (item.puntiClassificaAttuale && item.puntiClassificaAttuale > 0) continue;
 
         if (item.atletaId) {
-            const cachedPts = cacheService.get<number>(`atleta_pts_${item.atletaId}`);
+            const cachedPts = cacheService.get<number>(`atleta_pts_${item.atletaId}_c${idClass}`);
             if (typeof cachedPts === 'number' && cachedPts > 0) {
                 item.puntiClassificaAttuale = cachedPts;
                 continue;
@@ -1140,7 +1153,7 @@ async function enrichIscrittiWithCurrentRankingPoints(
             while (cursor < pendingIndices.length) {
                 const idx = pendingIndices[cursor++];
                 const target = iscritti[idx];
-                const resolved = await resolveSingleIscrittoCurrentPoints(target);
+                const resolved = await resolveSingleIscrittoCurrentPoints(target, idClass);
                 if (resolved.atletaId) target.atletaId = resolved.atletaId;
                 if (resolved.puntiClassificaAttuale !== null) {
                     target.puntiClassificaAttuale = resolved.puntiClassificaAttuale;
@@ -1578,27 +1591,55 @@ app.get('/api/tornei/gara', async (req, res) => {
 app.get('/api/atleta/:id', async (req, res) => {
     let { id } = req.params;
     const forceRefresh = isForceRefreshRequest(req);
+    const hintName = typeof req.query.name === 'string' ? req.query.name.trim() : '';
+    const hintCamId = typeof req.query.camId === 'string' ? req.query.camId.trim() : undefined;
+    const hintSocieta = typeof req.query.societa === 'string' ? req.query.societa.trim() : undefined;
+    const hintRegione = typeof req.query.regione === 'string' ? req.query.regione.trim() : undefined;
 
     if (!id || id === 'null' || id === 'undefined') {
         return res.status(400).json({ error: 'ID atleta non valido' });
     }
 
-    // Se l'ID non è puramente numerico (es. passato il nome atleta), risolvilo dinamicamente
+    let resolvedIdClass = await getLatestIdClass(forceRefresh);
+    let requestedName: string | null = null;
+
+    // Se l'ID non è puramente numerico (es. passato il nome atleta), risolvilo gestendo eventuali omonimi
     if (!/^\d+$/.test(id)) {
         let cleanName = id;
         try {
             cleanName = decodeURIComponent(id);
         } catch { }
         cleanName = cleanName.trim();
-        const resolvedId = await athleteResolver.resolveAthleteId(cleanName);
-        if (resolvedId) {
-            id = resolvedId;
+        requestedName = cleanName;
+
+        const resolution = await athleteResolver.resolveAthleteCandidates(cleanName, {
+            idClass: resolvedIdClass,
+            camId: hintCamId,
+            societa: hintSocieta,
+            regione: hintRegione,
+            forceProbe: forceRefresh,
+        });
+
+        if (resolution.resolvedId) {
+            id = resolution.resolvedId;
+        } else if (resolution.isAmbiguous && resolution.activeCandidates.length >= 2) {
+            res.setHeader('Cache-Control', 'no-store');
+            return res.status(409).json({
+                ambiguous: true,
+                query: cleanName,
+                error: `Trovati ${resolution.activeCandidates.length} atleti attivi con il nome "${cleanName}"`,
+                candidates: resolution.activeCandidates,
+            });
         } else {
-            return res.status(404).json({ error: `Impossibile risolvere ID federale per "${cleanName}"` });
+            return res.status(404).json({
+                error: `Impossibile risolvere ID federale per "${cleanName}"`,
+                notFound: true,
+                id: cleanName,
+            });
         }
     }
 
-    const cacheKey = `atleta_${id}`;
+    const cacheKey = `atleta_${id}_c${resolvedIdClass}`;
 
     try {
         if (!forceRefresh) {
@@ -1648,8 +1689,7 @@ app.get('/api/atleta/:id', async (req, res) => {
             }
         }
 
-        let resolvedIdClass = await getLatestIdClass();
-        const html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
+        let html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
 
         // Extract & parse official ranking matches from #fragment-3 iframe
         let partiteRanking: PartiteRankingAtleta | undefined = undefined;
@@ -1667,18 +1707,75 @@ app.get('/api/atleta/:id', async (req, res) => {
             }
         }
 
-        const atleta = parseDettaglioAtleta(html, id, partiteRanking);
+        let atleta = parseDettaglioAtleta(html, id, partiteRanking);
 
-        const hasRealName = Boolean(
+        let hasRealName = Boolean(
             atleta?.anagrafica?.nome &&
             !/^Atleta\s+\d+$/i.test(atleta.anagrafica.nome.trim())
         );
+
+        // Se l'ID non ha una scheda attiva, verifica se esistono omonimi attivi con lo stesso nominativo
         if (!hasRealName) {
-            return res.status(404).json({
-                error: 'Atleta non trovato sul portale FITeT',
-                notFound: true,
-                id,
-            });
+            const lookupName = requestedName || hintName;
+            if (lookupName) {
+                athleteResolver.invalidateMappingId(lookupName, id);
+                const homonymRes = await athleteResolver.resolveAthleteCandidates(lookupName, {
+                    idClass: resolvedIdClass,
+                    camId: hintCamId,
+                    societa: hintSocieta,
+                    regione: hintRegione,
+                    excludeId: id,
+                    forceProbe: true,
+                });
+
+                // Se la richiesta originale era per NOME (non per ID esplicito) e abbiamo trovato un unico omonimo attivo, aprilo subito
+                if (requestedName && homonymRes.resolvedId && homonymRes.resolvedId !== id) {
+                    id = homonymRes.resolvedId;
+                    html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
+                    partiteRanking = undefined;
+                    iframeUrl = extractRankingIframeUrl(html);
+                    if (iframeUrl) {
+                        try {
+                            const iframeHtml = await FitetClient.fetchHtml(iframeUrl, false);
+                            partiteRanking = parsePartiteRanking(iframeHtml, id);
+                            enrichPartiteRankingOpponentIds(partiteRanking);
+                            const idClassMatch = iframeUrl.match(/\/html\/(\d+)\//i);
+                            if (idClassMatch) resolvedIdClass = parseInt(idClassMatch[1], 10);
+                        } catch (iframeErr) {
+                            console.warn(`Could not fetch ranking matches iframe for athlete ${id}:`, iframeErr);
+                        }
+                    }
+                    atleta = parseDettaglioAtleta(html, id, partiteRanking);
+                    hasRealName = Boolean(
+                        atleta?.anagrafica?.nome &&
+                        !/^Atleta\s+\d+$/i.test(atleta.anagrafica.nome.trim())
+                    );
+                } else if (requestedName && homonymRes.isAmbiguous && homonymRes.activeCandidates.length >= 2) {
+                    res.setHeader('Cache-Control', 'no-store');
+                    return res.status(409).json({
+                        ambiguous: true,
+                        query: requestedName,
+                        error: `Trovati ${homonymRes.activeCandidates.length} atleti attivi con il nome "${requestedName}"`,
+                        candidates: homonymRes.activeCandidates,
+                    });
+                } else if (homonymRes.activeCandidates.length > 0) {
+                    return res.status(404).json({
+                        error: 'Atleta non trovato sul portale FITeT',
+                        notFound: true,
+                        id,
+                        query: lookupName,
+                        homonyms: homonymRes.activeCandidates,
+                    });
+                }
+            }
+
+            if (!hasRealName) {
+                return res.status(404).json({
+                    error: 'Atleta non trovato sul portale FITeT',
+                    notFound: true,
+                    id,
+                });
+            }
         }
 
         // Risoluzione campionati effettivamente giocati dall'atleta
@@ -1723,7 +1820,7 @@ app.get('/api/atleta/:id', async (req, res) => {
 
         const isHollow = !atleta || !atleta.anagrafica || atleta.anagrafica.nome?.startsWith('Atleta ') || (atleta.anagrafica.punti === 0 && (!atleta.storicoClassifica || atleta.storicoClassifica.length === 0));
         if (!isHollow) {
-            cacheService.set(cacheKey, atleta, TTL_ATLETA);
+            cacheService.set(`atleta_${id}_c${resolvedIdClass}`, atleta, TTL_ATLETA);
         }
 
         res.json(atleta);
@@ -1789,7 +1886,7 @@ app.get('/api/search-atleta', async (req, res) => {
 
     try {
         const results = await FitetClient.searchAtleta(query);
-        const enriched = results.map((r) => {
+        const enriched: AthleteSearchResult[] = results.map((r) => {
             const dateMatch = r.label ? r.label.match(/\((\d{2}\/\d{2}\/\d{4})\)/) : null;
             const tesseraMatch = r.label ? r.label.match(/\[(\d+)\]/) : null;
             return {
@@ -1801,7 +1898,9 @@ app.get('/api/search-atleta', async (req, res) => {
                 fotoUrl: `https://portale.fitet.org/images/atleti/${r.id}.jpg`,
             };
         });
-        res.json(enriched);
+        const idClass = await getLatestIdClass(false, false).catch(() => undefined);
+        const withHomonyms = await athleteResolver.enrichSearchHomonyms(enriched, idClass);
+        res.json(withHomonyms);
     } catch (error: any) {
         res.status(500).json({ error: error.message });
     }
@@ -1833,8 +1932,9 @@ app.get('/api/search-atleta-scelta', async (req, res) => {
             fotoUrl: `https://portale.fitet.org/images/atleti/${atleta.id}.jpg`,
         }));
 
-        cacheService.set(cacheKey, enriched, TTL_RICERCA_ATLETA);
-        res.json(enriched);
+        const withHomonyms = await athleteResolver.enrichSearchHomonyms(enriched, idClass);
+        cacheService.set(cacheKey, withHomonyms, TTL_RICERCA_ATLETA);
+        res.json(withHomonyms);
     } catch (error: any) {
         console.warn(`[search-atleta-scelta] Fallback autocomplete per "${query}":`, error?.message || error);
 
@@ -2148,7 +2248,9 @@ app.get('/api/atleta-campionato-partite', async (req, res) => {
         }
     }
 
-    const cachedAtleta = cacheService.get<any>(`atleta_${atletaId}`);
+    const latestIdClass = await getLatestIdClass(false, false);
+    const atletaCacheKey = `atleta_${atletaId}_c${latestIdClass}`;
+    const cachedAtleta = cacheService.get<any>(atletaCacheKey);
     if (!atletaNome && cachedAtleta?.anagrafica?.nome) {
         atletaNome = cachedAtleta.anagrafica.nome;
     }
@@ -2201,7 +2303,7 @@ app.get('/api/atleta-campionato-partite', async (req, res) => {
                 };
                 cachedAtleta.campionatoAttuale = campEntry;
                 cachedAtleta.campionatiGiocati = [campEntry];
-                cacheService.set(`atleta_${atletaId}`, cachedAtleta, TTL_ATLETA);
+                cacheService.set(atletaCacheKey, cachedAtleta, TTL_ATLETA);
             }
         } else {
             return res.json({ matches: [], squadra: null });
@@ -2526,7 +2628,8 @@ app.post('/api/push/subscribe', async (req, res) => {
 
         // Se abbiamo playerId ma nessun campionato ancora risolto, controlla la cache atleta
         if (playerId && parsedCamIds.length === 0) {
-            const cachedAthlete = cacheService.get<DettaglioAtleta>(`atleta_${playerId}`);
+            const latestIdClass = await getLatestIdClass(false, false);
+            const cachedAthlete = cacheService.get<DettaglioAtleta>(`atleta_${playerId}_c${latestIdClass}`);
             if (cachedAthlete?.campionatiGiocati?.length) {
                 for (const c of cachedAthlete.campionatiGiocati) {
                     if (c.camId && !parsedCamIds.includes(c.camId)) {
@@ -2869,13 +2972,13 @@ app.get('/api/videos', async (req, res) => {
 // Dynamic Open Graph & Instagram Story Image Generation
 // ---------------------------------------------------------------------------
 async function getOrFetchAthlete(id: string) {
-    const cacheKey = `atleta_${id}`;
+    const resolvedIdClass = await getLatestIdClass(false, false);
+    const cacheKey = `atleta_${id}_c${resolvedIdClass}`;
     const cached = cacheService.get<any>(cacheKey);
     const isHollow = !cached || !cached.anagrafica || cached.anagrafica.nome?.startsWith('Atleta ') || (cached.anagrafica.punti === 0 && (!cached.storicoClassifica || cached.storicoClassifica.length === 0));
     if (cached && !isHollow) return cached;
 
     try {
-        let resolvedIdClass = await getLatestIdClass();
         const html = await FitetClient.fetchSchedaAtleta(id, resolvedIdClass);
         let partiteRanking: any = undefined;
         let iframeUrl = extractRankingIframeUrl(html);
@@ -3312,6 +3415,60 @@ app.post('/api/click', express.text({ type: 'text/plain' }), async (req, res) =>
     return res.status(200).json({ ok: true });
 });
 
+// Endpoint pubblico leggero: espone il flag/versione della cache globale
+// così i browser/PWA all'atterraggio possono svuotare localStorage/sessionStorage quando serve.
+app.get('/api/cache-version', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    try {
+        const state = await getAppCacheVersion(false);
+        return res.json(state);
+    } catch (err: any) {
+        return res.status(500).json({ error: err?.message || 'Errore lettura cache version' });
+    }
+});
+
+// Endpoint admin protetto: svuota TUTTE le cache (RAM, disco, OG cards, Supabase fitet_cache:*)
+// e aggiorna il flag di versione per forzare il refresh di localStorage/sessionStorage sui client.
+app.post('/api/admin/clear-cache', requireAnalyticsBasicAuth, async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.setHeader('CDN-Cache-Control', 'no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+
+    const reason =
+        typeof req.body?.reason === 'string' && req.body.reason.trim()
+            ? req.body.reason.trim().slice(0, 140)
+            : 'Pulizia manuale da Admin';
+
+    try {
+        cacheService.clear();
+        ogCardCache.clear();
+        athleteResolver.reloadMapping();
+
+        const [supabaseResult, cacheVersion] = await Promise.all([
+            clearSupabaseUpstreamCache(),
+            bumpAppCacheVersion(reason),
+        ]);
+
+        console.log(
+            `🧹 [AdminCacheClear] Cache svuotata (Supabase deleted=${supabaseResult.deleted}, version=${cacheVersion.version}, reason="${reason}")`
+        );
+
+        return res.json({
+            success: true,
+            supabaseDeleted: supabaseResult.deleted,
+            supabaseConfigured: supabaseResult.configured,
+            cacheVersion,
+            timestamp: new Date().toISOString(),
+        });
+    } catch (err: any) {
+        console.error('[AdminCacheClear] Errore durante lo svuotamento cache:', err);
+        return res.status(500).json({
+            error: err?.message || 'Errore durante lo svuotamento della cache',
+        });
+    }
+});
+
 app.get('/api/analytics', requireAnalyticsBasicAuth, async (req, res) => {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.setHeader('CDN-Cache-Control', 'no-store');
@@ -3320,8 +3477,11 @@ app.get('/api/analytics', requireAnalyticsBasicAuth, async (req, res) => {
     try {
         const requestedDays = Number(req.query.days);
         const days = requestedDays === 7 ? 7 : 30;
-        const summary = await analyticsService.getAnalytics(days);
-        return res.json(summary);
+        const [summary, cacheVersion] = await Promise.all([
+            analyticsService.getAnalytics(days),
+            getAppCacheVersion(false),
+        ]);
+        return res.json({ ...summary, cacheVersion });
     } catch (err) {
         const message = err instanceof Error ? err.message : 'Errore caricamento analytics';
         return res.status(500).json({ error: message });

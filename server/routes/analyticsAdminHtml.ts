@@ -544,6 +544,35 @@ export function renderAnalyticsAdminHtml(): string {
       gap: 8px;
       flex-wrap: wrap;
     }
+    .range-btn.danger-btn {
+      border-color: rgba(239, 68, 68, 0.38);
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.08);
+    }
+    .range-btn.danger-btn:hover:not(:disabled) {
+      border-color: rgba(239, 68, 68, 0.7);
+      color: #fecaca;
+      background: rgba(239, 68, 68, 0.16);
+    }
+    .range-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .cache-banner {
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #6ee7b7;
+      padding: 10px 14px;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      font-size: 0.82rem;
+      display: none;
+    }
+    .cache-banner.is-error {
+      background: rgba(239, 68, 68, 0.1);
+      border-color: rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+    }
     .schedule-chip {
       font-size: 0.7rem;
       font-weight: 500;
@@ -580,10 +609,12 @@ export function renderAnalyticsAdminHtml(): string {
         <button class="range-btn active" data-days="30" id="btn30">Dal 4 Nov</button>
         <button class="range-btn" data-days="7" id="btn7">Ultimi 7 giorni</button>
         <button class="range-btn" id="btnRefresh">Aggiorna</button>
+        <button class="range-btn danger-btn" id="btnClearCache" title="Svuota cache server, Supabase e forza il refresh di localStorage/sessionStorage dei client">Svuota cache</button>
       </div>
     </div>
 
     <div class="warn-banner" id="configWarn"></div>
+    <div class="cache-banner" id="cacheStatusBanner"></div>
 
     <div class="card main-card">
       <div class="metric-tabs">
@@ -1333,6 +1364,47 @@ export function renderAnalyticsAdminHtml(): string {
     document.getElementById('btn7').addEventListener('click', () => loadAnalytics(7));
     document.getElementById('btn30').addEventListener('click', () => loadAnalytics(30));
     document.getElementById('btnRefresh').addEventListener('click', () => loadAnalytics(currentDays));
+
+    document.getElementById('btnClearCache').addEventListener('click', async () => {
+      const ok = window.confirm(
+        'Svuotare TUTTA la cache (Server RAM/disco + Supabase HTML + flag di aggiornamento localStorage/sessionStorage per tutti gli utenti)?'
+      );
+      if (!ok) return;
+
+      const btn = document.getElementById('btnClearCache');
+      const banner = document.getElementById('cacheStatusBanner');
+      btn.disabled = true;
+      btn.textContent = 'Svuotamento...';
+      banner.style.display = 'none';
+      banner.classList.remove('is-error');
+
+      try {
+        const res = await fetch('/api/admin/clear-cache', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: 'Aggiornamento classifiche da Admin' }),
+          cache: 'no-store',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          throw new Error(data.error || ('HTTP ' + res.status));
+        }
+        const supaCount = Number(data.supabaseDeleted || 0).toLocaleString('it-IT');
+        const ver = data.cacheVersion && data.cacheVersion.version ? data.cacheVersion.version : '-';
+        banner.textContent =
+          'Cache svuotata con successo! Rimosse ' + supaCount +
+          ' voci HTML da Supabase, pulita cache server e aggiornato il flag client (v.' + ver +
+          '): al prossimo accesso tutti i browser aggiorneranno localStorage e sessionStorage.';
+        banner.style.display = 'block';
+      } catch (err) {
+        banner.textContent = 'Errore svuotamento cache: ' + (err && err.message ? err.message : String(err));
+        banner.classList.add('is-error');
+        banner.style.display = 'block';
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Svuota cache';
+      }
+    });
 
     document.querySelectorAll('[data-schedule-metric]').forEach((btn) => {
       btn.addEventListener('click', () => {
