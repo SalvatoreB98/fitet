@@ -620,6 +620,7 @@ export interface TorneoMatchItem {
   set2: number;
   sets: Array<{ p1: number; p2: number }>;
   vincitore: 1 | 2 | null;
+  schedule?: string;
 }
 
 export interface TorneoGironeItem {

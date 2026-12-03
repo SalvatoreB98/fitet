@@ -64,6 +64,8 @@ import {
     parseGestioneGara,
     parseRisultatiGironi,
     parseRisultatiTabellone,
+    parseTabelloniHome,
+    parseTabelloniGironi,
     COMIT_NAMES,
 } from './parsers/torneiParser';
 import { RANKING_CATEGORIES, getRankingCategoryByKey } from '../src/constants/rankingCategories';
@@ -86,6 +88,8 @@ import {
     TorneoDettaglioResponse,
     TorneoGaraDettaglioResponse,
     TorneoMatchItem,
+    TorneoIscrittoItem,
+    TorneoGironeItem,
 } from '../src/types/fitet';
 
 export const app = express();
@@ -1188,6 +1192,49 @@ app.post('/api/tornei/iscritti-punti', async (req, res) => {
     }
 });
 
+async function tryFetchTabelloniGironi(
+    idt: number,
+    com: number,
+    titoloGara: string,
+    mapping: Record<string, string>,
+    iscritti: TorneoIscrittoItem[],
+    forceRefresh: boolean
+): Promise<TorneoGironeItem[]> {
+    const tabelloniBase = 'https://portale.fitet.org/risultati/tornei/tabelloni';
+    const homeHtml = await FitetClient.fetchHtml(
+        `${tabelloniBase}/${idt}_${com}_home.html`,
+        false,
+        undefined,
+        forceRefresh
+    ).catch(() => '');
+    if (!homeHtml) return [];
+
+    const links = parseTabelloniHome(homeHtml);
+    const gironiLinks = links.filter((l) => l.phase === 'gironi');
+    if (gironiLinks.length === 0) return [];
+
+    const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+    const targetTitle = norm(titoloGara);
+    const matched = targetTitle
+        ? gironiLinks.find((l) => {
+            const cleanLink = norm(l.title.replace(/\s*-\s*gironi.*$/i, ''));
+            return cleanLink === targetTitle;
+        })
+        : undefined;
+
+    if (!matched) return [];
+
+    const gironiHtml = await FitetClient.fetchHtml(
+        `${tabelloniBase}/${matched.href}`,
+        false,
+        undefined,
+        forceRefresh
+    ).catch(() => '');
+    if (!gironiHtml) return [];
+
+    return parseTabelloniGironi(gironiHtml, mapping, iscritti);
+}
+
 // 4e. Dettaglio Singola Gara di un Torneo (Iscritti, Gironi di qualificazione, Tabellone Eliminazione Diretta)
 app.get('/api/tornei/gara', async (req, res) => {
     const idt = parseInt(req.query.idt as string, 10);
@@ -1216,7 +1263,7 @@ app.get('/api/tornei/gara', async (req, res) => {
         const baseUrl = 'https://portale.fitet.org/risultati/tornei';
         const mapping = athleteResolver.getMapping();
 
-        // Modalità Iscrizioni
+        // Modalità Iscrizioni (con verifica tabelloni ufficiali se già pubblicati)
         if (mode === 'iscrizioni') {
             const iscrHtml = await FitetClient.fetchHtml(
                 `${baseUrl}/iscrizioni_gara.php?GARA=${encodeURIComponent(garaId)}&IDT=${idt}&COM=${com}`,
@@ -1227,12 +1274,44 @@ app.get('/api/tornei/gara', async (req, res) => {
             const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
             await enrichIscrittiWithCurrentRankingPoints(parsedIscr.iscritti, 2800);
 
+            const resolvedTitle = parsedIscr.titoloGara || `Gara ${garaId}`;
+            const tabelloniGironi = await tryFetchTabelloniGironi(
+                idt,
+                com,
+                resolvedTitle,
+                mapping,
+                parsedIscr.iscritti,
+                forceRefresh
+            );
+
+            if (tabelloniGironi.length > 0) {
+                const range = { cod1: 1, cod2: tabelloniGironi.length, label: `Gironi 1-${tabelloniGironi.length}` };
+                const payload: TorneoGaraDettaglioResponse = {
+                    idt,
+                    com,
+                    garaId,
+                    anno,
+                    titoloGara: resolvedTitle,
+                    mode: 'risultati',
+                    isDoppio,
+                    maxIscritti: parsedIscr.maxIscritti,
+                    iscritti: parsedIscr.iscritti,
+                    gironiRanges: [range],
+                    activeGironiRange: { cod1: 1, cod2: tabelloniGironi.length },
+                    gironi: tabelloniGironi,
+                    turniTabellone: [],
+                    partiteTabellone: [],
+                };
+                cacheService.set(cacheKey, payload, 5 * 60 * 1000);
+                return res.json(payload);
+            }
+
             const payload: TorneoGaraDettaglioResponse = {
                 idt,
                 com,
                 garaId,
                 anno,
-                titoloGara: parsedIscr.titoloGara || `Gara ${garaId}`,
+                titoloGara: resolvedTitle,
                 mode: 'iscrizioni',
                 isDoppio,
                 maxIscritti: parsedIscr.maxIscritti,
@@ -1265,12 +1344,42 @@ app.get('/api/tornei/gara', async (req, res) => {
             const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
             if (parsedIscr.iscritti.length > 0) {
                 await enrichIscrittiWithCurrentRankingPoints(parsedIscr.iscritti, 2800);
+                const resolvedTitle = parsedIscr.titoloGara || meta.titoloGara || `Gara ${garaId}`;
+                const tabelloniGironi = await tryFetchTabelloniGironi(
+                    idt,
+                    com,
+                    resolvedTitle,
+                    mapping,
+                    parsedIscr.iscritti,
+                    forceRefresh
+                );
+                if (tabelloniGironi.length > 0) {
+                    const range = { cod1: 1, cod2: tabelloniGironi.length, label: `Gironi 1-${tabelloniGironi.length}` };
+                    const tabelloniPayload: TorneoGaraDettaglioResponse = {
+                        idt,
+                        com,
+                        garaId,
+                        anno,
+                        titoloGara: resolvedTitle,
+                        mode: 'risultati',
+                        isDoppio,
+                        maxIscritti: parsedIscr.maxIscritti,
+                        iscritti: parsedIscr.iscritti,
+                        gironiRanges: [range],
+                        activeGironiRange: { cod1: 1, cod2: tabelloniGironi.length },
+                        gironi: tabelloniGironi,
+                        turniTabellone: [],
+                        partiteTabellone: [],
+                    };
+                    cacheService.set(cacheKey, tabelloniPayload, 5 * 60 * 1000);
+                    return res.json(tabelloniPayload);
+                }
                 const fallbackPayload: TorneoGaraDettaglioResponse = {
                     idt,
                     com,
                     garaId,
                     anno,
-                    titoloGara: parsedIscr.titoloGara || meta.titoloGara || `Gara ${garaId}`,
+                    titoloGara: resolvedTitle,
                     mode: 'iscrizioni',
                     isDoppio,
                     maxIscritti: parsedIscr.maxIscritti,
@@ -1280,7 +1389,7 @@ app.get('/api/tornei/gara', async (req, res) => {
                     turniTabellone: [],
                     partiteTabellone: [],
                 };
-                cacheService.set(cacheKey, fallbackPayload, 15 * 60 * 1000);
+                cacheService.set(cacheKey, fallbackPayload, 5 * 60 * 1000);
                 return res.json(fallbackPayload);
             }
         }
@@ -1385,12 +1494,42 @@ app.get('/api/tornei/gara', async (req, res) => {
             const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
             if (parsedIscr.iscritti.length > 0) {
                 await enrichIscrittiWithCurrentRankingPoints(parsedIscr.iscritti, 2800);
+                const resolvedTitle = parsedIscr.titoloGara || meta.titoloGara || `Gara ${garaId}`;
+                const tabelloniGironi = await tryFetchTabelloniGironi(
+                    idt,
+                    com,
+                    resolvedTitle,
+                    mapping,
+                    parsedIscr.iscritti,
+                    forceRefresh
+                );
+                if (tabelloniGironi.length > 0) {
+                    const range = { cod1: 1, cod2: tabelloniGironi.length, label: `Gironi 1-${tabelloniGironi.length}` };
+                    const tabelloniPayload: TorneoGaraDettaglioResponse = {
+                        idt,
+                        com,
+                        garaId,
+                        anno,
+                        titoloGara: resolvedTitle,
+                        mode: 'risultati',
+                        isDoppio,
+                        maxIscritti: parsedIscr.maxIscritti,
+                        iscritti: parsedIscr.iscritti,
+                        gironiRanges: [range],
+                        activeGironiRange: { cod1: 1, cod2: tabelloniGironi.length },
+                        gironi: tabelloniGironi,
+                        turniTabellone: [],
+                        partiteTabellone: [],
+                    };
+                    cacheService.set(cacheKey, tabelloniPayload, 5 * 60 * 1000);
+                    return res.json(tabelloniPayload);
+                }
                 const fallbackPayload: TorneoGaraDettaglioResponse = {
                     idt,
                     com,
                     garaId,
                     anno,
-                    titoloGara: parsedIscr.titoloGara || meta.titoloGara || `Gara ${garaId}`,
+                    titoloGara: resolvedTitle,
                     mode: 'iscrizioni',
                     isDoppio,
                     maxIscritti: parsedIscr.maxIscritti,
@@ -1400,7 +1539,7 @@ app.get('/api/tornei/gara', async (req, res) => {
                     turniTabellone: [],
                     partiteTabellone: [],
                 };
-                cacheService.set(cacheKey, fallbackPayload, 15 * 60 * 1000);
+                cacheService.set(cacheKey, fallbackPayload, 5 * 60 * 1000);
                 return res.json(fallbackPayload);
             }
         }

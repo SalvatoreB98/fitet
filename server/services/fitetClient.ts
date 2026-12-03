@@ -148,6 +148,9 @@ function resolveUpstreamTtlMs(url: string): number {
   ) {
     return 30 * MINUTE_MS;
   }
+  if (normalized.includes('/tabelloni/')) {
+    return 2 * MINUTE_MS;
+  }
   if (normalized.includes('iscrizioni_gara')) {
     return 5 * MINUTE_MS;
   }

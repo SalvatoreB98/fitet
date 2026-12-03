@@ -269,6 +269,9 @@ function resolveUpstreamTtlMs(url) {
   if (normalized.includes("testa_tornei") || normalized.includes("elenco_tornei") || normalized.includes("elenco_gare") || normalized.includes("iscrizioni.php")) {
     return 30 * MINUTE_MS;
   }
+  if (normalized.includes("/tabelloni/")) {
+    return 2 * MINUTE_MS;
+  }
   if (normalized.includes("iscrizioni_gara")) {
     return 5 * MINUTE_MS;
   }
@@ -9510,6 +9513,107 @@ function parseRisultatiTabellone(html, athleteMapping) {
   });
   return matches;
 }
+function parseTabelloniHome(html) {
+  if (!html || !html.trim()) return [];
+  const $ = cheerio11.load(html);
+  const links = [];
+  $("a[href]").each((_, el) => {
+    const href = cleanText2($(el).attr("href") || "");
+    const title = cleanText2($(el).text());
+    if (!href || !title || /pagina superiore/i.test(title)) return;
+    const lowerTitle = title.toLowerCase();
+    const phase = href.endsWith("-0000.html") || lowerTitle.includes("gironi") ? "gironi" : href.endsWith("-0001.html") || lowerTitle.includes("eliminatoria") ? "tabellone" : "other";
+    links.push({ href, title, phase });
+  });
+  return links;
+}
+function parseTabelloniGironi(html, athleteMapping, iscritti) {
+  if (!html || !html.trim()) return [];
+  const $ = cheerio11.load(html);
+  const iscrittiByName = /* @__PURE__ */ new Map();
+  for (const item of iscritti || []) {
+    const key = cleanText2(item.nome).toLowerCase();
+    if (key && !iscrittiByName.has(key)) {
+      iscrittiByName.set(key, item);
+    }
+  }
+  const resolveInfo = (rawName) => {
+    const nome = cleanText2(rawName);
+    const iscr = iscrittiByName.get(nome.toLowerCase());
+    return {
+      nome,
+      atletaId: iscr?.atletaId ?? lookupAthleteId(nome, athleteMapping),
+      societa: iscr?.societa ? formatSocietyName(iscr.societa) : ""
+    };
+  };
+  const gironiMap = /* @__PURE__ */ new Map();
+  const ensureGirone = (num) => {
+    if (!gironiMap.has(num)) {
+      gironiMap.set(num, { numero: num, partite: [], classifica: [] });
+    }
+    return gironiMap.get(num);
+  };
+  $("table").each((_, table) => {
+    const rows = $(table).find("tr");
+    if (rows.length === 0) return;
+    const headerText = cleanText2(rows.first().text());
+    const incontriMatch = headerText.match(/Incontri\s+girone\s+(\S+)/i);
+    if (incontriMatch) {
+      const girone = ensureGirone(incontriMatch[1]);
+      rows.slice(1).each((__, tr) => {
+        const tds = $(tr).find("td");
+        if (tds.length < 3) return;
+        const p1 = resolveInfo($(tds[0]).text());
+        const p2 = resolveInfo($(tds[1]).text());
+        if (!p1.nome || !p2.nome) return;
+        const scoreText = cleanText2($(tds[2]).text());
+        const scoreMatch = scoreText.match(/^(\d+)\s*-\s*(\d+)$/);
+        const set1 = scoreMatch ? parseInt(scoreMatch[1], 10) : 0;
+        const set2 = scoreMatch ? parseInt(scoreMatch[2], 10) : 0;
+        const vincitore = set1 === 0 && set2 === 0 ? null : set1 > set2 ? 1 : set2 > set1 ? 2 : null;
+        const schedule = tds.length >= 4 ? cleanText2($(tds[3]).text()) : "";
+        girone.partite.push({
+          atleta1: p1.nome,
+          atleta1Id: p1.atletaId,
+          societa1: p1.societa,
+          atleta2: p2.nome,
+          atleta2Id: p2.atletaId,
+          societa2: p2.societa,
+          set1,
+          set2,
+          sets: [],
+          vincitore,
+          ...schedule ? { schedule } : {}
+        });
+      });
+      return;
+    }
+    const classificaMatch = headerText.match(/Classifica\s+girone\s+(\S+)/i);
+    if (classificaMatch) {
+      const girone = ensureGirone(classificaMatch[1]);
+      rows.slice(1).each((__, tr) => {
+        const tds = $(tr).find("td");
+        if (tds.length < 6) return;
+        const pos = parseInt(cleanText2($(tds[0]).text()), 10);
+        const info = resolveInfo($(tds[1]).text());
+        if (!info.nome) return;
+        girone.classifica.push({
+          posizione: Number.isFinite(pos) ? pos : girone.classifica.length + 1,
+          nome: info.nome,
+          atletaId: info.atletaId,
+          societa: info.societa,
+          punti: parseInt(cleanText2($(tds[2]).text()), 10) || 0,
+          giocate: parseInt(cleanText2($(tds[3]).text()), 10) || 0,
+          vinte: parseInt(cleanText2($(tds[4]).text()), 10) || 0,
+          perse: parseInt(cleanText2($(tds[5]).text()), 10) || 0,
+          setVinti: 0,
+          setPersi: 0
+        });
+      });
+    }
+  });
+  return Array.from(gironiMap.values()).filter((g) => g.partite.length > 0 || g.classifica.length > 0);
+}
 
 // src/constants/regions.ts
 var REGIONS_COMIT = [
@@ -12207,6 +12311,34 @@ app.post("/api/tornei/iscritti-punti", async (req, res) => {
     return res.status(500).json({ error: error.message });
   }
 });
+async function tryFetchTabelloniGironi(idt, com, titoloGara, mapping, iscritti, forceRefresh) {
+  const tabelloniBase = "https://portale.fitet.org/risultati/tornei/tabelloni";
+  const homeHtml = await FitetClient.fetchHtml(
+    `${tabelloniBase}/${idt}_${com}_home.html`,
+    false,
+    void 0,
+    forceRefresh
+  ).catch(() => "");
+  if (!homeHtml) return [];
+  const links = parseTabelloniHome(homeHtml);
+  const gironiLinks = links.filter((l) => l.phase === "gironi");
+  if (gironiLinks.length === 0) return [];
+  const norm = (s) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  const targetTitle = norm(titoloGara);
+  const matched = targetTitle ? gironiLinks.find((l) => {
+    const cleanLink = norm(l.title.replace(/\s*-\s*gironi.*$/i, ""));
+    return cleanLink === targetTitle;
+  }) : void 0;
+  if (!matched) return [];
+  const gironiHtml = await FitetClient.fetchHtml(
+    `${tabelloniBase}/${matched.href}`,
+    false,
+    void 0,
+    forceRefresh
+  ).catch(() => "");
+  if (!gironiHtml) return [];
+  return parseTabelloniGironi(gironiHtml, mapping, iscritti);
+}
 app.get("/api/tornei/gara", async (req, res) => {
   const idt = parseInt(req.query.idt, 10);
   const com = parseInt(req.query.com, 10) || 30;
@@ -12239,12 +12371,42 @@ app.get("/api/tornei/gara", async (req, res) => {
       ).catch(() => "");
       const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
       await enrichIscrittiWithCurrentRankingPoints(parsedIscr.iscritti, 2800);
+      const resolvedTitle = parsedIscr.titoloGara || `Gara ${garaId}`;
+      const tabelloniGironi = await tryFetchTabelloniGironi(
+        idt,
+        com,
+        resolvedTitle,
+        mapping,
+        parsedIscr.iscritti,
+        forceRefresh
+      );
+      if (tabelloniGironi.length > 0) {
+        const range = { cod1: 1, cod2: tabelloniGironi.length, label: `Gironi 1-${tabelloniGironi.length}` };
+        const payload3 = {
+          idt,
+          com,
+          garaId,
+          anno,
+          titoloGara: resolvedTitle,
+          mode: "risultati",
+          isDoppio,
+          maxIscritti: parsedIscr.maxIscritti,
+          iscritti: parsedIscr.iscritti,
+          gironiRanges: [range],
+          activeGironiRange: { cod1: 1, cod2: tabelloniGironi.length },
+          gironi: tabelloniGironi,
+          turniTabellone: [],
+          partiteTabellone: []
+        };
+        cacheService.set(cacheKey, payload3, 5 * 60 * 1e3);
+        return res.json(payload3);
+      }
       const payload2 = {
         idt,
         com,
         garaId,
         anno,
-        titoloGara: parsedIscr.titoloGara || `Gara ${garaId}`,
+        titoloGara: resolvedTitle,
         mode: "iscrizioni",
         isDoppio,
         maxIscritti: parsedIscr.maxIscritti,
@@ -12270,12 +12432,42 @@ app.get("/api/tornei/gara", async (req, res) => {
       const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
       if (parsedIscr.iscritti.length > 0) {
         await enrichIscrittiWithCurrentRankingPoints(parsedIscr.iscritti, 2800);
+        const resolvedTitle = parsedIscr.titoloGara || meta.titoloGara || `Gara ${garaId}`;
+        const tabelloniGironi = await tryFetchTabelloniGironi(
+          idt,
+          com,
+          resolvedTitle,
+          mapping,
+          parsedIscr.iscritti,
+          forceRefresh
+        );
+        if (tabelloniGironi.length > 0) {
+          const range = { cod1: 1, cod2: tabelloniGironi.length, label: `Gironi 1-${tabelloniGironi.length}` };
+          const tabelloniPayload = {
+            idt,
+            com,
+            garaId,
+            anno,
+            titoloGara: resolvedTitle,
+            mode: "risultati",
+            isDoppio,
+            maxIscritti: parsedIscr.maxIscritti,
+            iscritti: parsedIscr.iscritti,
+            gironiRanges: [range],
+            activeGironiRange: { cod1: 1, cod2: tabelloniGironi.length },
+            gironi: tabelloniGironi,
+            turniTabellone: [],
+            partiteTabellone: []
+          };
+          cacheService.set(cacheKey, tabelloniPayload, 5 * 60 * 1e3);
+          return res.json(tabelloniPayload);
+        }
         const fallbackPayload = {
           idt,
           com,
           garaId,
           anno,
-          titoloGara: parsedIscr.titoloGara || meta.titoloGara || `Gara ${garaId}`,
+          titoloGara: resolvedTitle,
           mode: "iscrizioni",
           isDoppio,
           maxIscritti: parsedIscr.maxIscritti,
@@ -12285,7 +12477,7 @@ app.get("/api/tornei/gara", async (req, res) => {
           turniTabellone: [],
           partiteTabellone: []
         };
-        cacheService.set(cacheKey, fallbackPayload, 15 * 60 * 1e3);
+        cacheService.set(cacheKey, fallbackPayload, 5 * 60 * 1e3);
         return res.json(fallbackPayload);
       }
     }
@@ -12347,12 +12539,42 @@ app.get("/api/tornei/gara", async (req, res) => {
       const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
       if (parsedIscr.iscritti.length > 0) {
         await enrichIscrittiWithCurrentRankingPoints(parsedIscr.iscritti, 2800);
+        const resolvedTitle = parsedIscr.titoloGara || meta.titoloGara || `Gara ${garaId}`;
+        const tabelloniGironi = await tryFetchTabelloniGironi(
+          idt,
+          com,
+          resolvedTitle,
+          mapping,
+          parsedIscr.iscritti,
+          forceRefresh
+        );
+        if (tabelloniGironi.length > 0) {
+          const range = { cod1: 1, cod2: tabelloniGironi.length, label: `Gironi 1-${tabelloniGironi.length}` };
+          const tabelloniPayload = {
+            idt,
+            com,
+            garaId,
+            anno,
+            titoloGara: resolvedTitle,
+            mode: "risultati",
+            isDoppio,
+            maxIscritti: parsedIscr.maxIscritti,
+            iscritti: parsedIscr.iscritti,
+            gironiRanges: [range],
+            activeGironiRange: { cod1: 1, cod2: tabelloniGironi.length },
+            gironi: tabelloniGironi,
+            turniTabellone: [],
+            partiteTabellone: []
+          };
+          cacheService.set(cacheKey, tabelloniPayload, 5 * 60 * 1e3);
+          return res.json(tabelloniPayload);
+        }
         const fallbackPayload = {
           idt,
           com,
           garaId,
           anno,
-          titoloGara: parsedIscr.titoloGara || meta.titoloGara || `Gara ${garaId}`,
+          titoloGara: resolvedTitle,
           mode: "iscrizioni",
           isDoppio,
           maxIscritti: parsedIscr.maxIscritti,
@@ -12362,7 +12584,7 @@ app.get("/api/tornei/gara", async (req, res) => {
           turniTabellone: [],
           partiteTabellone: []
         };
-        cacheService.set(cacheKey, fallbackPayload, 15 * 60 * 1e3);
+        cacheService.set(cacheKey, fallbackPayload, 5 * 60 * 1e3);
         return res.json(fallbackPayload);
       }
     }
