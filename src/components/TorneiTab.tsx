@@ -246,6 +246,13 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   const loadMyAthlete = useCallback(async (playerId: string) => {
     setMyTorneiLoading(true);
     setMyTorneiError(null);
+    const snap = getMyProfileSnapshot();
+    const snapName = (snap?.name || myPlayerName || '').trim();
+    if (snapName) {
+      fetchMyTorneiRegistrations(snapName, snap?.squadra)
+        .then((regs) => setMyUpcomingRegistrations(regs))
+        .catch(() => setMyUpcomingRegistrations([]));
+    }
     try {
       const detail = await fetchAtleta(playerId);
       setMyAthleteDetail(detail);
@@ -253,11 +260,11 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       if (detail.anagrafica?.nome) {
         setMyPlayerName(detail.anagrafica.nome);
       }
-      if (resolvedName) {
+      if (resolvedName && (!snapName || resolvedName !== snapName)) {
         fetchMyTorneiRegistrations(resolvedName, detail.anagrafica?.societa)
           .then((regs) => setMyUpcomingRegistrations(regs))
           .catch(() => setMyUpcomingRegistrations([]));
-      } else {
+      } else if (!resolvedName) {
         setMyUpcomingRegistrations([]);
       }
     } catch (err: any) {
@@ -534,9 +541,9 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   };
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || portalView === 'miei') return;
     loadTornei(categoryKey, comitId, regFilterId);
-  }, [categoryKey, comitId, regFilterId, isActive]);
+  }, [categoryKey, comitId, regFilterId, isActive, portalView]);
 
   const handleCategoryChange = (newKey: string) => {
     setSelectedTorneo(null);
@@ -1267,6 +1274,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
         anno: gara.anno,
         isDoppio: gara.isDoppio,
         mode: gara.mode,
+        lite: true,
       });
       setGaraData(res);
     } catch {
@@ -1313,7 +1321,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     void reloadGara(selectedGara, { cod1, cod2 });
   };
 
-  const handleOpenPhase = (phase: GaraPhase) => {
+  const handleOpenPhase = async (phase: GaraPhase) => {
     pushTorneoModalStep(3);
     setGaraPhaseTab(phase);
     if (phase === 'iscritti') {
@@ -1322,6 +1330,47 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       setIscrittiSortDir('desc');
     }
     scrollToRoot();
+
+    if (!selectedGara || !garaData) return;
+    const needsGironi = phase === 'gironi' && garaData.gironi.length === 0;
+    const needsTabellone =
+      phase === 'tabellone' &&
+      garaData.partiteTabellone.length === 0 &&
+      (!garaData.allTurniTabellone || garaData.allTurniTabellone.length === 0);
+
+    if (needsGironi || needsTabellone) {
+      setLoadingGara(true);
+      try {
+        const res = await fetchTorneoGara({
+          idt: selectedGara.idt,
+          com: selectedGara.com,
+          gara: selectedGara.garaId,
+          anno: selectedGara.anno,
+          isDoppio: selectedGara.isDoppio,
+          mode: selectedGara.mode,
+          phase,
+        });
+        setGaraData((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...res,
+                iscritti: res.iscritti.length > 0 ? res.iscritti : prev.iscritti,
+                gironi: phase === 'gironi' ? res.gironi : prev.gironi,
+                gironiRanges: res.gironiRanges.length > 0 ? res.gironiRanges : prev.gironiRanges,
+                turniTabellone: res.turniTabellone.length > 0 ? res.turniTabellone : prev.turniTabellone,
+                partiteTabellone: phase === 'tabellone' ? res.partiteTabellone : prev.partiteTabellone,
+                allTurniTabellone:
+                  phase === 'tabellone' ? res.allTurniTabellone : prev.allTurniTabellone,
+              }
+            : res
+        );
+      } catch {
+        // Keep existing lite metadata on transient failure
+      } finally {
+        setLoadingGara(false);
+      }
+    }
   };
 
   const handleToggleIscrittiSort = (field: 'puntiIscrizione' | 'puntiClassificaAttuale' | 'posizione') => {
@@ -1333,9 +1382,9 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     }
   };
 
-  // Arricchimento progressivo dei punti dell'ultima classifica in vigore per gli iscritti non ancora risolti
+  // Arricchimento progressivo dei punti dell'ultima classifica in vigore solo quando l'utente apre Iscritti
   useEffect(() => {
-    if (!garaData?.iscritti || garaData.iscritti.length === 0) {
+    if (garaPhaseTab !== 'iscritti' || !garaData?.iscritti || garaData.iscritti.length === 0) {
       setLoadingCurrentPoints(false);
       return;
     }
@@ -1687,11 +1736,14 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       (garaData.allTurniTabellone?.reduce((total, t) => total + t.matches.length, 0) || 0);
 
     const phases: AvailablePhase[] = [];
-    if (bracketMatches > 0) {
+    if (garaData.turniTabellone.length > 0 || bracketMatches > 0) {
       phases.push({
         key: 'tabellone',
         title: 'Eliminazione diretta',
-        description: `${garaData.turniTabellone.length} ${garaData.turniTabellone.length === 1 ? 'turno' : 'turni'} • Tabellone e incontri`,
+        description:
+          garaData.turniTabellone.length > 1
+            ? `${garaData.turniTabellone.length} turni • Tabellone e incontri`
+            : 'Tabellone e incontri eliminatori',
       });
     }
     if (garaData.gironiRanges.length > 0 || garaData.gironi.length > 0) {

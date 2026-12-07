@@ -877,6 +877,11 @@ app.get('/api/tornei', async (req, res) => {
     try {
         // Caso 1: Vista "Tutti i Tornei Attivi" (o "Tutti Regionali" quando è selezionata una regione)
         if (categoryKey === 'all' || categoryKey === 'reg_all') {
+            const aggCacheKey = `tornei_agg_${categoryKey}_c${comitParam}_r${regParam}`;
+            if (!forceRefresh) {
+                const cachedAgg = cacheService.get<TorneiResponse>(aggCacheKey);
+                if (cachedAgg) return res.json(cachedAgg);
+            }
             const isRegionSelected = comitParam >= 1 && comitParam <= 21;
 
             if (isRegionSelected || categoryKey === 'reg_all') {
@@ -937,6 +942,7 @@ app.get('/api/tornei', async (req, res) => {
                     totalTornei: combinedSections.reduce((acc, s) => acc + s.tornei.length, 0),
                     lastUpdated: new Date().toISOString(),
                 };
+                cacheService.set(aggCacheKey, payload, 15 * 60 * 1000);
                 return res.json(payload);
             }
 
@@ -967,6 +973,7 @@ app.get('/api/tornei', async (req, res) => {
                 totalTornei: populated.reduce((acc, s) => acc + s.tornei.length, 0),
                 lastUpdated: new Date().toISOString(),
             };
+            cacheService.set(aggCacheKey, payload, 15 * 60 * 1000);
             return res.json(payload);
         }
 
@@ -1213,8 +1220,11 @@ async function tryFetchTabelloniData(
     mapping: Record<string, string>,
     iscritti: TorneoIscrittoItem[],
     forceRefresh: boolean,
-    reqTurno?: number
+    reqTurno?: number,
+    options?: { lite?: boolean; phase?: string }
 ): Promise<{
+    hasGironi: boolean;
+    hasTabellone: boolean;
     gironi: TorneoGironeItem[];
     turniTabellone: Array<{ tab: number; turno: number; label: string }>;
     activeTurno: { tab: number; turno: number; label: string } | null;
@@ -1253,12 +1263,17 @@ async function tryFetchTabelloniData(
 
     if (!matchedGironi && !matchedTabellone) return null;
 
+    const isLite = Boolean(options?.lite);
+    const phase = options?.phase || '';
+    const shouldFetchGironi = Boolean(matchedGironi) && !isLite && (!phase || phase === 'gironi');
+    const shouldFetchTabellone = Boolean(matchedTabellone) && (!phase || phase === 'tabellone');
+
     const [gironiHtml, tabelloneHtml] = await Promise.all([
-        matchedGironi
-            ? FitetClient.fetchHtml(`${tabelloniBase}/${matchedGironi.href}`, false, undefined, forceRefresh).catch(() => '')
+        shouldFetchGironi
+            ? FitetClient.fetchHtml(`${tabelloniBase}/${matchedGironi!.href}`, false, undefined, forceRefresh).catch(() => '')
             : Promise.resolve(''),
-        matchedTabellone
-            ? FitetClient.fetchHtml(`${tabelloniBase}/${matchedTabellone.href}`, false, undefined, forceRefresh).catch(() => '')
+        shouldFetchTabellone
+            ? FitetClient.fetchHtml(`${tabelloniBase}/${matchedTabellone!.href}`, false, undefined, forceRefresh).catch(() => '')
             : Promise.resolve(''),
     ]);
 
@@ -1268,11 +1283,14 @@ async function tryFetchTabelloniData(
         /fase\s+eliminatoria/i.test(tabelloneHtml) &&
         !/dati\s+non\s+ancora\s+disponibili/i.test(tabelloneHtml);
 
-    const elim = hasFaseEliminatoria
+    const elim = hasFaseEliminatoria && !isLite
         ? parseTabelloniEliminatoria(tabelloneHtml, mapping, iscritti)
         : { turniTabellone: [], allTurniTabellone: [], vincitore: null, vincitoreId: null };
 
-    if (gironi.length === 0 && elim.allTurniTabellone.length === 0) return null;
+    const hasGironi = Boolean(matchedGironi) && (isLite || phase === 'tabellone' || gironi.length > 0);
+    const hasTabellone = hasFaseEliminatoria && (isLite || elim.allTurniTabellone.length > 0);
+
+    if (!hasGironi && !hasTabellone) return null;
 
     const activeTurnoObj =
         reqTurno !== undefined
@@ -1283,6 +1301,8 @@ async function tryFetchTabelloniData(
         : undefined;
 
     return {
+        hasGironi,
+        hasTabellone,
         gironi,
         turniTabellone: elim.turniTabellone,
         activeTurno: activeTurnoObj,
@@ -1305,13 +1325,15 @@ app.get('/api/tornei/gara', async (req, res) => {
     const reqCod2 = req.query.cod2 ? parseInt(req.query.cod2 as string, 10) : undefined;
     const reqTab = req.query.tab ? parseInt(req.query.tab as string, 10) : undefined;
     const reqTurno = req.query.turno ? parseInt(req.query.turno as string, 10) : undefined;
+    const isLite = req.query.lite === 'true';
+    const phaseParam = ((req.query.phase as string) || '').trim();
     const forceRefresh = isForceRefreshRequest(req);
 
     if (!idt || !garaId) {
         return res.status(400).json({ error: 'Parametri idt e gara obbligatori' });
     }
 
-    const cacheKey = `torneo_gara_${idt}_${com}_${garaId}_${mode}_c${reqCod1 || 0}_${reqCod2 || 0}_t${reqTab || 0}_${reqTurno || 0}`;
+    const cacheKey = `torneo_gara_${idt}_${com}_${garaId}_${mode}_c${reqCod1 || 0}_${reqCod2 || 0}_t${reqTab || 0}_${reqTurno || 0}_${isLite ? 'lite' : phaseParam || 'full'}`;
     if (!forceRefresh) {
         const cached = cacheService.get<TorneoGaraDettaglioResponse>(cacheKey);
         if (cached) return res.json(cached);
@@ -1330,7 +1352,6 @@ app.get('/api/tornei/gara', async (req, res) => {
                 forceRefresh
             ).catch(() => '');
             const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
-            await enrichIscrittiWithCurrentRankingPoints(parsedIscr.iscritti, 2800);
 
             const resolvedTitle = parsedIscr.titoloGara || `Gara ${garaId}`;
             const tabelloniData = await tryFetchTabelloniData(
@@ -1340,14 +1361,18 @@ app.get('/api/tornei/gara', async (req, res) => {
                 mapping,
                 parsedIscr.iscritti,
                 forceRefresh,
-                reqTurno
+                reqTurno,
+                { lite: isLite, phase: phaseParam }
             );
 
             if (tabelloniData) {
-                const range =
-                    tabelloniData.gironi.length > 0
-                        ? { cod1: 1, cod2: tabelloniData.gironi.length, label: `Gironi 1-${tabelloniData.gironi.length}` }
-                        : null;
+                const range = tabelloniData.hasGironi
+                    ? {
+                        cod1: 1,
+                        cod2: Math.max(1, tabelloniData.gironi.length),
+                        label: tabelloniData.gironi.length > 0 ? `Gironi 1-${tabelloniData.gironi.length}` : 'Gironi',
+                    }
+                    : null;
                 const payload: TorneoGaraDettaglioResponse = {
                     idt,
                     com,
@@ -1363,7 +1388,12 @@ app.get('/api/tornei/gara', async (req, res) => {
                     gironiRanges: range ? [range] : [],
                     activeGironiRange: range ? { cod1: range.cod1, cod2: range.cod2 } : null,
                     gironi: tabelloniData.gironi,
-                    turniTabellone: tabelloniData.turniTabellone,
+                    turniTabellone:
+                        tabelloniData.turniTabellone.length > 0
+                            ? tabelloniData.turniTabellone
+                            : tabelloniData.hasTabellone
+                                ? [{ tab: 1, turno: 9, label: 'Eliminazione diretta' }]
+                                : [],
                     activeTurno: tabelloniData.activeTurno,
                     partiteTabellone: tabelloniData.partiteTabellone,
                     allTurniTabellone: tabelloniData.allTurniTabellone,
@@ -1409,7 +1439,6 @@ app.get('/api/tornei/gara', async (req, res) => {
             ).catch(() => '');
             const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
             if (parsedIscr.iscritti.length > 0) {
-                await enrichIscrittiWithCurrentRankingPoints(parsedIscr.iscritti, 2800);
                 const resolvedTitle = parsedIscr.titoloGara || meta.titoloGara || `Gara ${garaId}`;
                 const tabelloniData = await tryFetchTabelloniData(
                     idt,
@@ -1418,13 +1447,17 @@ app.get('/api/tornei/gara', async (req, res) => {
                     mapping,
                     parsedIscr.iscritti,
                     forceRefresh,
-                    reqTurno
+                    reqTurno,
+                    { lite: isLite, phase: phaseParam }
                 );
                 if (tabelloniData) {
-                    const range =
-                        tabelloniData.gironi.length > 0
-                            ? { cod1: 1, cod2: tabelloniData.gironi.length, label: `Gironi 1-${tabelloniData.gironi.length}` }
-                            : null;
+                    const range = tabelloniData.hasGironi
+                        ? {
+                            cod1: 1,
+                            cod2: Math.max(1, tabelloniData.gironi.length),
+                            label: tabelloniData.gironi.length > 0 ? `Gironi 1-${tabelloniData.gironi.length}` : 'Gironi',
+                        }
+                        : null;
                     const tabelloniPayload: TorneoGaraDettaglioResponse = {
                         idt,
                         com,
@@ -1440,7 +1473,12 @@ app.get('/api/tornei/gara', async (req, res) => {
                         gironiRanges: range ? [range] : [],
                         activeGironiRange: range ? { cod1: range.cod1, cod2: range.cod2 } : null,
                         gironi: tabelloniData.gironi,
-                        turniTabellone: tabelloniData.turniTabellone,
+                        turniTabellone:
+                            tabelloniData.turniTabellone.length > 0
+                                ? tabelloniData.turniTabellone
+                                : tabelloniData.hasTabellone
+                                    ? [{ tab: 1, turno: 9, label: 'Eliminazione diretta' }]
+                                    : [],
                         activeTurno: tabelloniData.activeTurno,
                         partiteTabellone: tabelloniData.partiteTabellone,
                         allTurniTabellone: tabelloniData.allTurniTabellone,
@@ -1487,35 +1525,73 @@ app.get('/api/tornei/gara', async (req, res) => {
                     ? meta.turniTabellone[0]
                     : null;
 
+        if (isLite) {
+            const litePayload: TorneoGaraDettaglioResponse = {
+                idt,
+                com,
+                garaId,
+                anno,
+                titoloGara: meta.titoloGara || `Gara ${garaId}`,
+                mode: 'risultati',
+                isDoppio,
+                vincitore: meta.vincitore,
+                vincitoreId: meta.vincitoreId,
+                vincitoreFotoUrl: meta.vincitoreFotoUrl,
+                valoreRanking: meta.valoreRanking,
+                iscritti: [],
+                gironiRanges: meta.gironiRanges,
+                activeGironiRange,
+                gironi: [],
+                turniTabellone: meta.turniTabellone,
+                activeTurno,
+                partiteTabellone: [],
+                allTurniTabellone: [],
+            };
+            cacheService.set(cacheKey, litePayload, 15 * 60 * 1000);
+            return res.json(litePayload);
+        }
+
+        const shouldFetchGironi = !phaseParam || phaseParam === 'gironi';
+        const shouldFetchTabellone = !phaseParam || phaseParam === 'tabellone';
+
         const [gironiHtml, tabelloneHtml] = await Promise.all([
-            activeGironiRange
+            shouldFetchGironi && activeGironiRange
                 ? FitetClient.fetchHtml(
-                    `${baseUrl}/risultati.php?COD_1=${activeGironiRange.cod1}&COD_2=${activeGironiRange.cod2}&IDT=${idt}&ANNO=${anno}&GARA=${encodeURIComponent(garaId)}&COM=${com}`
+                    `${baseUrl}/risultati.php?COD_1=${activeGironiRange.cod1}&COD_2=${activeGironiRange.cod2}&IDT=${idt}&ANNO=${anno}&GARA=${encodeURIComponent(garaId)}&COM=${com}`,
+                    false,
+                    undefined,
+                    forceRefresh
                 ).catch(() => '')
                 : Promise.resolve(''),
-            activeTurno
+            shouldFetchTabellone && activeTurno
                 ? FitetClient.fetchHtml(
                     isDoppio
                         ? `${baseUrl}/risultati_tabellone_doppio.php?ANNO=${anno}&TURNO=${activeTurno.turno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`
-                        : `${baseUrl}/risultati_tabellone.php?TAB=${activeTurno.tab}&TURNO=${activeTurno.turno}&ANNO=${anno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`
+                        : `${baseUrl}/risultati_tabellone.php?TAB=${activeTurno.tab}&TURNO=${activeTurno.turno}&ANNO=${anno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`,
+                    false,
+                    undefined,
+                    forceRefresh
                 ).catch(() => '')
                 : Promise.resolve(''),
         ]);
 
-        const gironi = parseRisultatiGironi(gironiHtml, mapping);
-        let partiteTabellone = parseRisultatiTabellone(tabelloneHtml, mapping);
+        const gironi = shouldFetchGironi ? parseRisultatiGironi(gironiHtml, mapping) : [];
+        let partiteTabellone = shouldFetchTabellone ? parseRisultatiTabellone(tabelloneHtml, mapping) : [];
 
         // Nota: l'immagine mappa statica di FITeT elenca sempre i turni da 9 (Finale) a 3 (64esimi),
         // ma per tabelloni più piccoli alcuni turni non hanno incontri o non sono ancora stati giocati.
         // Se non era richiesto un turno specifico (o se il turno default 9 è vuoto), cerchiamo il turno più avanzato con partite!
-        if (partiteTabellone.length === 0 && reqTurno === undefined && meta.turniTabellone.length > 1) {
+        if (shouldFetchTabellone && partiteTabellone.length === 0 && reqTurno === undefined && meta.turniTabellone.length > 1) {
             const candidateTurni = meta.turniTabellone.slice(1);
             const fallbackTurniResults = await Promise.all(
                 candidateTurni.map(async (t) => {
                     const html = await FitetClient.fetchHtml(
                         isDoppio
                             ? `${baseUrl}/risultati_tabellone_doppio.php?ANNO=${anno}&TURNO=${t.turno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`
-                            : `${baseUrl}/risultati_tabellone.php?TAB=${t.tab}&TURNO=${t.turno}&ANNO=${anno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`
+                            : `${baseUrl}/risultati_tabellone.php?TAB=${t.tab}&TURNO=${t.turno}&ANNO=${anno}&IDT=${idt}&GARA=${encodeURIComponent(garaId)}&COM=${com}`,
+                        false,
+                        undefined,
+                        forceRefresh
                     ).catch(() => '');
                     return { turnoObj: t, matches: parseRisultatiTabellone(html, mapping) };
                 })
@@ -1529,7 +1605,7 @@ app.get('/api/tornei/gara', async (req, res) => {
 
         // Carica tutti i turni del tabellone per costruire il bracket grafico completo
         let allTurniTabellone: Array<{ tab: number; turno: number; label: string; matches: TorneoMatchItem[] }> = [];
-        if (meta.turniTabellone.length > 0) {
+        if (shouldFetchTabellone && meta.turniTabellone.length > 0) {
             const allTurniRaw = await Promise.all(
                 meta.turniTabellone.map(async (t) => {
                     if (activeTurno && activeTurno.turno === t.turno && (!activeTurno.tab || activeTurno.tab === t.tab) && partiteTabellone.length > 0) {
@@ -1567,7 +1643,6 @@ app.get('/api/tornei/gara', async (req, res) => {
             ).catch(() => '');
             const parsedIscr = parseIscrizioniGara(iscrHtml, mapping);
             if (parsedIscr.iscritti.length > 0) {
-                await enrichIscrittiWithCurrentRankingPoints(parsedIscr.iscritti, 2800);
                 const resolvedTitle = parsedIscr.titoloGara || meta.titoloGara || `Gara ${garaId}`;
                 const tabelloniData = await tryFetchTabelloniData(
                     idt,
@@ -1576,13 +1651,17 @@ app.get('/api/tornei/gara', async (req, res) => {
                     mapping,
                     parsedIscr.iscritti,
                     forceRefresh,
-                    reqTurno
+                    reqTurno,
+                    { lite: isLite, phase: phaseParam }
                 );
                 if (tabelloniData) {
-                    const range =
-                        tabelloniData.gironi.length > 0
-                            ? { cod1: 1, cod2: tabelloniData.gironi.length, label: `Gironi 1-${tabelloniData.gironi.length}` }
-                            : null;
+                    const range = tabelloniData.hasGironi
+                        ? {
+                            cod1: 1,
+                            cod2: Math.max(1, tabelloniData.gironi.length),
+                            label: tabelloniData.gironi.length > 0 ? `Gironi 1-${tabelloniData.gironi.length}` : 'Gironi',
+                        }
+                        : null;
                     const tabelloniPayload: TorneoGaraDettaglioResponse = {
                         idt,
                         com,
@@ -1598,7 +1677,12 @@ app.get('/api/tornei/gara', async (req, res) => {
                         gironiRanges: range ? [range] : [],
                         activeGironiRange: range ? { cod1: range.cod1, cod2: range.cod2 } : null,
                         gironi: tabelloniData.gironi,
-                        turniTabellone: tabelloniData.turniTabellone,
+                        turniTabellone:
+                            tabelloniData.turniTabellone.length > 0
+                                ? tabelloniData.turniTabellone
+                                : tabelloniData.hasTabellone
+                                    ? [{ tab: 1, turno: 9, label: 'Eliminazione diretta' }]
+                                    : [],
                         activeTurno: tabelloniData.activeTurno,
                         partiteTabellone: tabelloniData.partiteTabellone,
                         allTurniTabellone: tabelloniData.allTurniTabellone,
