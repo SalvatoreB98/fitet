@@ -779,12 +779,11 @@ export function parseTabelloniHome(html: string): TabelloniHomeLink[] {
     const title = cleanText($(el).text());
     if (!href || !title || /pagina superiore/i.test(title)) return;
     const lowerTitle = title.toLowerCase();
-    const phase: TabelloniHomeLink['phase'] =
-      href.endsWith('-0000.html') || lowerTitle.includes('gironi')
+    const phase: TabelloniHomeLink['phase'] = lowerTitle.includes('eliminatoria')
+      ? 'tabellone'
+      : lowerTitle.includes('gironi')
         ? 'gironi'
-        : href.endsWith('-0001.html') || lowerTitle.includes('eliminatoria')
-          ? 'tabellone'
-          : 'other';
+        : 'other';
     links.push({ href, title, phase });
   });
 
@@ -894,4 +893,208 @@ export function parseTabelloniGironi(
   });
 
   return Array.from(gironiMap.values()).filter((g) => g.partite.length > 0 || g.classifica.length > 0);
+}
+
+const TABELLONE_ROUND_LABELS: Record<number, string> = {
+  2: '128esimi',
+  3: '64esimi',
+  4: '32esimi',
+  5: '16esimi',
+  6: 'Ottavi',
+  7: 'Quarti',
+  8: 'Semifinali',
+  9: 'Finale',
+};
+
+function parseTabelloneCell(
+  $: cheerio.CheerioAPI,
+  el: any,
+  iscrittiByName: Map<string, TorneoIscrittoItem>,
+  athleteMapping?: Record<string, string>
+): { nome: string; atletaId: string | null; societa: string; rawScores: number[] } {
+  const html = $(el).html() || '';
+  const parts = html.split(/<br\s*\/?>/i);
+  const rawNameLine = cleanText(cheerio.load(parts[0] || '').text());
+  // Strip trailing society code like "(2906)"
+  const strippedName = cleanText(rawNameLine.replace(/\(\d+\)\s*$/, ''));
+  const isBye = !strippedName || /^(bye|riposo|-)$/i.test(strippedName);
+  const nome = isBye ? '' : strippedName;
+
+  const iscr = nome ? iscrittiByName.get(nome.toLowerCase()) : undefined;
+  const atletaId = nome ? (iscr?.atletaId ?? lookupAthleteId(nome, athleteMapping)) : null;
+  const societa = iscr?.societa ? formatSocietyName(iscr.societa) : '';
+
+  const rawScores: number[] = [];
+  if (parts.length > 1) {
+    const scoreLine = cleanText(cheerio.load(parts.slice(1).join(' ')).text());
+    for (const token of scoreLine.split(',')) {
+      const n = parseInt(token.trim(), 10);
+      if (Number.isFinite(n)) rawScores.push(n);
+    }
+  }
+
+  return { nome, atletaId, societa, rawScores };
+}
+
+function convertWinnerScoresToSets(
+  rawScores: number[],
+  winnerIsPlayer1: boolean
+): { set1: number; set2: number; sets: Array<{ p1: number; p2: number }> } {
+  let winnerWon = 0;
+  let loserWon = 0;
+  const sets: Array<{ p1: number; p2: number }> = [];
+
+  for (const val of rawScores) {
+    const abs = Math.abs(val);
+    const winPts = Math.max(11, abs + 2);
+    const losePts = abs;
+    const winnerTookSet = val >= 0;
+    if (winnerTookSet) winnerWon++;
+    else loserWon++;
+
+    const wPts = winnerTookSet ? winPts : losePts;
+    const lPts = winnerTookSet ? losePts : winPts;
+    sets.push(winnerIsPlayer1 ? { p1: wPts, p2: lPts } : { p1: lPts, p2: wPts });
+  }
+
+  return {
+    set1: winnerIsPlayer1 ? winnerWon : loserWon,
+    set2: winnerIsPlayer1 ? loserWon : winnerWon,
+    sets,
+  };
+}
+
+/**
+ * Parses `https://portale.fitet.org/risultati/tornei/tabelloni/{IDT}_{COM}_home-{CODE}-XXXX.html`
+ * for "fase eliminatoria" (rowspan bracket table).
+ */
+export function parseTabelloniEliminatoria(
+  html: string,
+  athleteMapping?: Record<string, string>,
+  iscritti?: TorneoIscrittoItem[]
+): {
+  turniTabellone: Array<{ tab: number; turno: number; label: string }>;
+  allTurniTabellone: Array<{ tab: number; turno: number; label: string; matches: TorneoMatchItem[] }>;
+  vincitore: string | null;
+  vincitoreId: string | null;
+} {
+  if (!html || !html.trim() || /dati\s+non\s+ancora\s+disponibili/i.test(html)) {
+    return { turniTabellone: [], allTurniTabellone: [], vincitore: null, vincitoreId: null };
+  }
+
+  const $ = cheerio.load(html);
+  const iscrittiByName = new Map<string, TorneoIscrittoItem>();
+  for (const item of iscritti || []) {
+    const key = cleanText(item.nome).toLowerCase();
+    if (key && !iscrittiByName.has(key)) {
+      iscrittiByName.set(key, item);
+    }
+  }
+
+  // Find the bracket table (has rows with rowspan attributes)
+  let bracketTable: any = null;
+  $('table').each((_, tbl) => {
+    if ($(tbl).find('td[rowspan]').length > 0) {
+      bracketTable = tbl;
+      return false;
+    }
+  });
+  if (!bracketTable) {
+    return { turniTabellone: [], allTurniTabellone: [], vincitore: null, vincitoreId: null };
+  }
+
+  const rows = $(bracketTable).find('tr').toArray();
+  const numRows = rows.length;
+  if (numRows < 2) {
+    return { turniTabellone: [], allTurniTabellone: [], vincitore: null, vincitoreId: null };
+  }
+
+  type CellData = ReturnType<typeof parseTabelloneCell>;
+  const grid: Array<Record<number, CellData>> = Array.from({ length: numRows }, () => ({}));
+  let maxCol = 0;
+
+  rows.forEach((tr, rIdx) => {
+    $(tr)
+      .find('td')
+      .each((_, td) => {
+        const rs = parseInt($(td).attr('rowspan') || '1', 10) || 1;
+        const col = Math.max(0, Math.round(Math.log2(rs)));
+        if (col > maxCol) maxCol = col;
+        grid[rIdx][col] = parseTabelloneCell($, td, iscrittiByName, athleteMapping);
+      });
+  });
+
+  if (maxCol < 1) {
+    return { turniTabellone: [], allTurniTabellone: [], vincitore: null, vincitoreId: null };
+  }
+
+  const allTurniTabellone: Array<{ tab: number; turno: number; label: string; matches: TorneoMatchItem[] }> = [];
+  const turniTabellone: Array<{ tab: number; turno: number; label: string }> = [];
+
+  for (let c = 0; c < maxCol; c++) {
+    const step = 1 << c;
+    const matchCount = Math.floor(numRows / (2 * step));
+    const turno = 9 - (maxCol - 1 - c);
+    const label = TABELLONE_ROUND_LABELS[turno] || `Turno ${turno}`;
+    const matches: TorneoMatchItem[] = [];
+
+    for (let m = 0; m < matchCount; m++) {
+      const r1 = m * 2 * step;
+      const r2 = r1 + step;
+      const p1 = grid[r1]?.[c];
+      const p2 = grid[r2]?.[c];
+      const winCell = grid[r1]?.[c + 1];
+
+      const name1 = p1?.nome || '';
+      const name2 = p2?.nome || '';
+      if (!name1 && !name2) continue;
+
+      let vincitore: 1 | 2 | null = null;
+      let set1 = 0;
+      let set2 = 0;
+      let sets: Array<{ p1: number; p2: number }> = [];
+
+      if (winCell?.nome) {
+        const wNorm = winCell.nome.toLowerCase();
+        if (name1 && wNorm === name1.toLowerCase()) {
+          vincitore = 1;
+        } else if (name2 && wNorm === name2.toLowerCase()) {
+          vincitore = 2;
+        }
+        if (vincitore !== null && winCell.rawScores.length > 0) {
+          const converted = convertWinnerScoresToSets(winCell.rawScores, vincitore === 1);
+          set1 = converted.set1;
+          set2 = converted.set2;
+          sets = converted.sets;
+        }
+      }
+
+      matches.push({
+        atleta1: name1,
+        atleta1Id: p1?.atletaId ?? null,
+        societa1: p1?.societa || '',
+        atleta2: name2,
+        atleta2Id: p2?.atletaId ?? null,
+        societa2: p2?.societa || '',
+        set1,
+        set2,
+        sets,
+        vincitore,
+      });
+    }
+
+    if (matches.length > 0) {
+      allTurniTabellone.push({ tab: 1, turno, label, matches });
+      turniTabellone.push({ tab: 1, turno, label });
+    }
+  }
+
+  // Ordine canonico FITeT in turniTabellone: dalla Finale (9) ai turni iniziali
+  turniTabellone.sort((a, b) => b.turno - a.turno);
+
+  const winnerCell = grid[0]?.[maxCol];
+  const vincitore = winnerCell?.nome || null;
+  const vincitoreId = winnerCell?.atletaId ?? null;
+
+  return { turniTabellone, allTurniTabellone, vincitore, vincitoreId };
 }
