@@ -475,6 +475,7 @@ export interface PartitaTorneoLiveAtleta {
   idt?: number;
   com?: number;
   garaId?: string;
+  playOrder?: number;
   isFromLiveTorneo?: boolean;
 }
 

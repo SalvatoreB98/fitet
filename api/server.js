@@ -7973,6 +7973,7 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome,
       idt: lm.idt,
       com: lm.com,
       garaId: lm.garaId,
+      playOrder: lm.playOrder,
       isFromLiveTorneo: true
     }))
   ];
@@ -7999,23 +8000,45 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome,
     partitePerse = riepilogoPerse + totalExtraLosses;
   }
   const percentualePositiva = partiteGiocate > 0 ? Math.round(partiteVinte / partiteGiocate * 100) : atleta?.riepilogo?.percentualePositiva ?? 0;
-  let maxRankingDateTs = 0;
-  for (const rm of rankingCampionato) {
-    const ts = parseMatchDateValue(rm.data);
-    if (ts > maxRankingDateTs) maxRankingDateTs = ts;
+  let maxRankingCampDateTs = 0;
+  let maxMatchedGiornata = 0;
+  for (const m of mergedCampionatoMatches) {
+    if (!m.isFromLiveGirone) {
+      const ts = parseMatchDateValue(m.data);
+      if (ts > maxRankingCampDateTs) maxRankingCampDateTs = ts;
+      if (m.giornata && m.giornata > maxMatchedGiornata) maxMatchedGiornata = m.giornata;
+    }
   }
+  let maxRankingDateTs = maxRankingCampDateTs;
   for (const tm of rankingTornei) {
     const ts = parseMatchDateValue(tm.data);
     if (ts > maxRankingDateTs) maxRankingDateTs = ts;
   }
+  const getTorneoPhaseOrder = (fase) => {
+    const f = (fase || "").trim().toUpperCase();
+    if (!f) return 45;
+    if (f === "GIR" || f.startsWith("GIR")) return 10;
+    if (f.includes("128")) return 20;
+    if (f.includes("64")) return 30;
+    if (f.includes("32")) return 40;
+    if (f.includes("16") || f.includes("SEDIC")) return 50;
+    if (f === "TAB" || f.startsWith("TAB")) return 55;
+    if (f.includes("1/8") || f.includes("OTTAV")) return 60;
+    if (f === "QF" || f.includes("QUART")) return 70;
+    if (f === "SF" || f.includes("SEMI")) return 80;
+    if (f === "FIN" || f.includes("FINALE")) return 90;
+    return 45;
+  };
   const allMatchesWithScore = [];
-  let seqOrder = 0;
-  for (const m of mergedCampionatoMatches) {
-    let ts = parseMatchDateValue(m.data);
-    if (ts === 0 || m.isFromLiveGirone) {
-      const base = maxRankingDateTs > 0 ? maxRankingDateTs : Date.now() - 30 * 864e5;
-      ts = base + (m.giornata || 1) * 864e5 + seqOrder;
+  let tieCounter = 0;
+  mergedCampionatoMatches.forEach((m, idx) => {
+    let dateTs = parseMatchDateValue(m.data);
+    if (dateTs === 0) {
+      const base = maxRankingCampDateTs > 0 ? maxRankingCampDateTs : maxRankingDateTs > 0 ? maxRankingDateTs : Date.now() - 14 * 864e5;
+      const deltaGiornate = Math.max(1, (m.giornata || 1) - maxMatchedGiornata);
+      dateTs = Math.min(Date.now(), base + deltaGiornate * 7 * 864e5);
     }
+    const giornataKey = typeof m.giornata === "number" && m.giornata > 0 ? m.giornata : 0;
     allMatchesWithScore.push({
       esito: m.isVittoria ? "V" : "S",
       data: m.data || (m.giornata ? `G${m.giornata}` : ""),
@@ -8024,20 +8047,20 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome,
       isVittoria: Boolean(m.isVittoria),
       risultatoSet: m.risultatoSet,
       giornata: m.giornata,
-      sortScore: ts
+      dateTs,
+      subOrder: giornataKey * 1e3 + idx,
+      tieOrder: tieCounter++
     });
-    seqOrder++;
-  }
-  for (const m of mergedTorneiMatches) {
-    let ts = parseMatchDateValue(m.data);
-    if (ts === 0 && m.isFromLiveTorneo) {
+  });
+  const totalMergedTornei = mergedTorneiMatches.length;
+  mergedTorneiMatches.forEach((m, idx) => {
+    let dateTs = parseMatchDateValue(m.data);
+    if (dateTs === 0 && m.isFromLiveTorneo) {
       const base = maxRankingDateTs > 0 ? maxRankingDateTs : Date.now() - 7 * 864e5;
-      ts = base + 864e5 + seqOrder;
-    } else if (ts === 0) {
-      ts = seqOrder;
-    } else {
-      ts = ts + seqOrder;
+      dateTs = Math.min(Date.now(), base + 864e5);
     }
+    const phaseRank = getTorneoPhaseOrder(m.fase);
+    const withinPhaseOrder = m.isFromLiveTorneo ? typeof m.playOrder === "number" ? m.playOrder : totalMergedTornei - idx : idx;
     allMatchesWithScore.push({
       esito: m.isVittoria ? "V" : "S",
       data: m.data,
@@ -8045,12 +8068,17 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome,
       evento: m.torneo || m.gara || "Torneo",
       isVittoria: Boolean(m.isVittoria),
       risultatoSet: m.risultatoSet,
-      sortScore: ts
+      dateTs,
+      subOrder: phaseRank * 1e4 + withinPhaseOrder,
+      tieOrder: tieCounter++
     });
-    seqOrder++;
-  }
-  allMatchesWithScore.sort((a, b) => a.sortScore - b.sortScore);
-  const badges = allMatchesWithScore.slice(-5).map(({ sortScore, ...badge }) => badge);
+  });
+  allMatchesWithScore.sort((a, b) => {
+    if (a.dateTs !== b.dateTs) return a.dateTs - b.dateTs;
+    if (a.subOrder !== b.subOrder) return a.subOrder - b.subOrder;
+    return a.tieOrder - b.tieOrder;
+  });
+  const badges = allMatchesWithScore.slice(-5).map(({ dateTs: _d, subOrder: _s, tieOrder: _t, ...badge }) => badge);
   return {
     partiteGiocate,
     partiteVinte,
@@ -11718,6 +11746,7 @@ async function getAtletaLiveTorneiPartite(params) {
             idt: task.idt,
             com: task.com,
             garaId: task.garaId,
+            playOrder: m.orderIndex,
             isFromLiveTorneo: true,
             _sortTs: task.dateMs ?? 0,
             _order: m.orderIndex
@@ -14474,7 +14503,7 @@ app.get("/api/atleta-campionato-partite", async (req, res) => {
     }
   }
   const force = isForceRefreshRequest(req);
-  const cacheKey = `atleta_camp_partite_${cam}_${atletaId}_${squadraId || "auto"}_v3`;
+  const cacheKey = `atleta_camp_partite_${cam}_${atletaId}_${squadraId || "auto"}_v4`;
   const cached = cacheService.get(cacheKey);
   if (cached && !force && !cached.error && cached.matches && cached.matches.length > 0) {
     return res.json(cached);
@@ -14619,6 +14648,40 @@ app.get("/api/atleta-campionato-partite", async (req, res) => {
     if (!resolvedCampNome && /^\d+$/.test(cam)) {
       const campMeta = await championshipCatalog.getChampionship(Number(cam));
       if (campMeta?.nome) resolvedCampNome = campMeta.nome;
+    }
+    if (matches.length > 0 && /^\d+$/.test(cam)) {
+      try {
+        const calendario = await getCalendario(Number(cam), DEFAULT_ANNO_ID, false);
+        const normTeam = (s) => (s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+        const targetTeamNorm = normTeam(squadraNome);
+        const dateByGiornataTeam = /* @__PURE__ */ new Map();
+        const dateByGiornataFallback = /* @__PURE__ */ new Map();
+        for (const g of calendario) {
+          for (const pm of [...g.partiteAndata, ...g.partiteRitorno]) {
+            if (!pm.data) continue;
+            const gNum = pm.giornata || g.numero;
+            if (!dateByGiornataFallback.has(gNum)) {
+              dateByGiornataFallback.set(gNum, pm.data);
+            }
+            if (targetTeamNorm && !dateByGiornataTeam.has(gNum)) {
+              const cNorm = normTeam(pm.squadraCasa);
+              const oNorm = normTeam(pm.squadraOspite);
+              if (cNorm && (cNorm === targetTeamNorm || cNorm.includes(targetTeamNorm) || targetTeamNorm.includes(cNorm)) || oNorm && (oNorm === targetTeamNorm || oNorm.includes(targetTeamNorm) || targetTeamNorm.includes(oNorm))) {
+                dateByGiornataTeam.set(gNum, pm.data);
+              }
+            }
+          }
+        }
+        for (const m of matches) {
+          if (!m.data && m.giornata > 0) {
+            const resolvedDate = dateByGiornataTeam.get(m.giornata) || dateByGiornataFallback.get(m.giornata);
+            if (resolvedDate) {
+              m.data = resolvedDate;
+            }
+          }
+        }
+      } catch {
+      }
     }
     const responsePayload = {
       camId: cam,

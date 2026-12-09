@@ -402,6 +402,7 @@ export async function getAtletaLiveTorneiPartite(params: {
             idt: task.idt,
             com: task.com,
             garaId: task.garaId,
+            playOrder: m.orderIndex,
             isFromLiveTorneo: true,
             _sortTs: task.dateMs ?? 0,
             _order: m.orderIndex,

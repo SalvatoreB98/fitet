@@ -18,6 +18,7 @@ export interface EnrichedRankingTorneoMatch extends PartitaRankingTorneo {
   idt?: number;
   com?: number;
   garaId?: string;
+  playOrder?: number;
 }
 
 export interface AthleteFormBadge {
@@ -272,6 +273,7 @@ export function aggregateAthleteMatchStats(
       idt: lm.idt,
       com: lm.com,
       garaId: lm.garaId,
+      playOrder: lm.playOrder,
       isFromLiveTorneo: true,
     })),
   ];
@@ -313,31 +315,64 @@ export function aggregateAthleteMatchStats(
       ? Math.round((partiteVinte / partiteGiocate) * 100)
       : atleta?.riepilogo?.percentualePositiva ?? 0;
 
-  // Calcolo badges forma recente (le ultime 5 di tutte le partite, dal meno recente al più recente)
-  let maxRankingDateTs = 0;
-  for (const rm of rankingCampionato) {
-    const ts = parseMatchDateValue(rm.data);
-    if (ts > maxRankingDateTs) maxRankingDateTs = ts;
+  // Calcolo badges forma recente (le ultime 5 di tutte le partite in ordine cronologico:
+  // indice 0 a sinistra = meno recente, ultimo indice a destra = partita più recente).
+  let maxRankingCampDateTs = 0;
+  let maxMatchedGiornata = 0;
+  for (const m of mergedCampionatoMatches) {
+    if (!m.isFromLiveGirone) {
+      const ts = parseMatchDateValue(m.data);
+      if (ts > maxRankingCampDateTs) maxRankingCampDateTs = ts;
+      if (m.giornata && m.giornata > maxMatchedGiornata) maxMatchedGiornata = m.giornata;
+    }
   }
+
+  let maxRankingDateTs = maxRankingCampDateTs;
   for (const tm of rankingTornei) {
     const ts = parseMatchDateValue(tm.data);
     if (ts > maxRankingDateTs) maxRankingDateTs = ts;
   }
 
+  const getTorneoPhaseOrder = (fase?: string): number => {
+    const f = (fase || '').trim().toUpperCase();
+    if (!f) return 45;
+    if (f === 'GIR' || f.startsWith('GIR')) return 10;
+    if (f.includes('128')) return 20;
+    if (f.includes('64')) return 30;
+    if (f.includes('32')) return 40;
+    if (f.includes('16') || f.includes('SEDIC')) return 50;
+    if (f === 'TAB' || f.startsWith('TAB')) return 55;
+    if (f.includes('1/8') || f.includes('OTTAV')) return 60;
+    if (f === 'QF' || f.includes('QUART')) return 70;
+    if (f === 'SF' || f.includes('SEMI')) return 80;
+    if (f === 'FIN' || f.includes('FINALE')) return 90;
+    return 45;
+  };
+
   interface MatchWithScore extends AthleteFormBadge {
-    sortScore: number;
+    dateTs: number;
+    subOrder: number;
+    tieOrder: number;
   }
 
   const allMatchesWithScore: MatchWithScore[] = [];
-  let seqOrder = 0;
+  let tieCounter = 0;
 
-  for (const m of mergedCampionatoMatches) {
-    let ts = parseMatchDateValue(m.data);
-    if (ts === 0 || m.isFromLiveGirone) {
-      // Le partite live del girone non ancora a ranking sono cronologicamente successive
-      const base = maxRankingDateTs > 0 ? maxRankingDateTs : Date.now() - 30 * 86400000;
-      ts = base + (m.giornata || 1) * 86400000 + seqOrder;
+  // 1. Partite di campionato (ranking + live girone)
+  mergedCampionatoMatches.forEach((m, idx) => {
+    let dateTs = parseMatchDateValue(m.data);
+    if (dateTs === 0) {
+      // Sintetizza una data plausibile SOLO se la data reale manca del tutto
+      const base = maxRankingCampDateTs > 0
+        ? maxRankingCampDateTs
+        : maxRankingDateTs > 0
+          ? maxRankingDateTs
+          : Date.now() - 14 * 86400000;
+      const deltaGiornate = Math.max(1, (m.giornata || 1) - maxMatchedGiornata);
+      dateTs = Math.min(Date.now(), base + deltaGiornate * 7 * 86400000);
     }
+
+    const giornataKey = typeof m.giornata === 'number' && m.giornata > 0 ? m.giornata : 0;
     allMatchesWithScore.push({
       esito: m.isVittoria ? 'V' : 'S',
       data: m.data || (m.giornata ? `G${m.giornata}` : ''),
@@ -346,21 +381,28 @@ export function aggregateAthleteMatchStats(
       isVittoria: Boolean(m.isVittoria),
       risultatoSet: m.risultatoSet,
       giornata: m.giornata,
-      sortScore: ts,
+      dateTs,
+      subOrder: giornataKey * 1000 + idx,
+      tieOrder: tieCounter++,
     });
-    seqOrder++;
-  }
+  });
 
-  for (const m of mergedTorneiMatches) {
-    let ts = parseMatchDateValue(m.data);
-    if (ts === 0 && m.isFromLiveTorneo) {
+  // 2. Partite di tornei (ranking + live tornei in programma/recenti)
+  const totalMergedTornei = mergedTorneiMatches.length;
+  mergedTorneiMatches.forEach((m, idx) => {
+    let dateTs = parseMatchDateValue(m.data);
+    if (dateTs === 0 && m.isFromLiveTorneo) {
       const base = maxRankingDateTs > 0 ? maxRankingDateTs : Date.now() - 7 * 86400000;
-      ts = base + 86400000 + seqOrder;
-    } else if (ts === 0) {
-      ts = seqOrder;
-    } else {
-      ts = ts + seqOrder;
+      dateTs = Math.min(Date.now(), base + 86400000);
     }
+
+    const phaseRank = getTorneoPhaseOrder(m.fase);
+    // Le partite live tornei arrivano dall'API in ordine decrescente (Finale prima dei Gironi),
+    // ma conservano `playOrder` crescente (0 = primo incontro di girone ... N = turno più avanzato).
+    const withinPhaseOrder = m.isFromLiveTorneo
+      ? (typeof m.playOrder === 'number' ? m.playOrder : totalMergedTornei - idx)
+      : idx;
+
     allMatchesWithScore.push({
       esito: m.isVittoria ? 'V' : 'S',
       data: m.data,
@@ -368,16 +410,21 @@ export function aggregateAthleteMatchStats(
       evento: m.torneo || m.gara || 'Torneo',
       isVittoria: Boolean(m.isVittoria),
       risultatoSet: m.risultatoSet,
-      sortScore: ts,
+      dateTs,
+      subOrder: phaseRank * 10000 + withinPhaseOrder,
+      tieOrder: tieCounter++,
     });
-    seqOrder++;
-  }
+  });
 
-  allMatchesWithScore.sort((a, b) => a.sortScore - b.sortScore);
+  allMatchesWithScore.sort((a, b) => {
+    if (a.dateTs !== b.dateTs) return a.dateTs - b.dateTs;
+    if (a.subOrder !== b.subOrder) return a.subOrder - b.subOrder;
+    return a.tieOrder - b.tieOrder;
+  });
 
   const badges: AthleteFormBadge[] = allMatchesWithScore
     .slice(-5)
-    .map(({ sortScore, ...badge }) => badge);
+    .map(({ dateTs: _d, subOrder: _s, tieOrder: _t, ...badge }) => badge);
 
   return {
     partiteGiocate,

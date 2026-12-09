@@ -2465,7 +2465,7 @@ app.get('/api/atleta-campionato-partite', async (req, res) => {
     }
 
     const force = isForceRefreshRequest(req);
-    const cacheKey = `atleta_camp_partite_${cam}_${atletaId}_${squadraId || 'auto'}_v3`;
+    const cacheKey = `atleta_camp_partite_${cam}_${atletaId}_${squadraId || 'auto'}_v4`;
     const cached = cacheService.get<AtletaCampionatoPartiteResponse>(cacheKey);
     // Non restituire dalla cache se cached contiene un errore o 0 partite (fallimento precedente)
     if (cached && !force && !cached.error && cached.matches && cached.matches.length > 0) {
@@ -2641,6 +2641,48 @@ app.get('/api/atleta-campionato-partite', async (req, res) => {
         if (!resolvedCampNome && /^\d+$/.test(cam)) {
             const campMeta = await championshipCatalog.getChampionship(Number(cam));
             if (campMeta?.nome) resolvedCampNome = campMeta.nome;
+        }
+
+        // Arricchisce le partite live del girone con la data reale dal calendario del campionato
+        if (matches.length > 0 && /^\d+$/.test(cam)) {
+            try {
+                const calendario = await getCalendario(Number(cam), DEFAULT_ANNO_ID, false);
+                const normTeam = (s?: string) => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+                const targetTeamNorm = normTeam(squadraNome);
+                const dateByGiornataTeam = new Map<number, string>();
+                const dateByGiornataFallback = new Map<number, string>();
+
+                for (const g of calendario) {
+                    for (const pm of [...g.partiteAndata, ...g.partiteRitorno]) {
+                        if (!pm.data) continue;
+                        const gNum = pm.giornata || g.numero;
+                        if (!dateByGiornataFallback.has(gNum)) {
+                            dateByGiornataFallback.set(gNum, pm.data);
+                        }
+                        if (targetTeamNorm && !dateByGiornataTeam.has(gNum)) {
+                            const cNorm = normTeam(pm.squadraCasa);
+                            const oNorm = normTeam(pm.squadraOspite);
+                            if (
+                                (cNorm && (cNorm === targetTeamNorm || cNorm.includes(targetTeamNorm) || targetTeamNorm.includes(cNorm))) ||
+                                (oNorm && (oNorm === targetTeamNorm || oNorm.includes(targetTeamNorm) || targetTeamNorm.includes(oNorm)))
+                            ) {
+                                dateByGiornataTeam.set(gNum, pm.data);
+                            }
+                        }
+                    }
+                }
+
+                for (const m of matches) {
+                    if (!m.data && m.giornata > 0) {
+                        const resolvedDate = dateByGiornataTeam.get(m.giornata) || dateByGiornataFallback.get(m.giornata);
+                        if (resolvedDate) {
+                            m.data = resolvedDate;
+                        }
+                    }
+                }
+            } catch {
+                // Non bloccante: se il calendario non è raggiungibile le partite restano con giornata
+            }
         }
 
         const responsePayload: AtletaCampionatoPartiteResponse = {

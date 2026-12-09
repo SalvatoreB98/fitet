@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { DettaglioAtleta, HeadToHeadData, PartitaCampionatoAtleta, UpcomingTorneoRegistration } from '../types/fitet';
-import { fetchAtleta, fetchAtletaCampionatoPartite, fetchMyTorneiRegistrations } from '../services/api';
+import { DettaglioAtleta, HeadToHeadData, PartitaCampionatoAtleta, PartitaTorneoLiveAtleta, UpcomingTorneoRegistration } from '../types/fitet';
+import { fetchAtleta, fetchAtletaCampionatoPartite, fetchAtletaTorneiPartite, fetchMyTorneiRegistrations } from '../services/api';
 import { aggregateAthleteMatchStats } from '../utils/aggregateAthleteStats';
 import {
   getMyPlayerId,
@@ -247,6 +247,11 @@ const loadAthleteSnapshot = async (
     ])
   ).filter(Boolean);
 
+  const athleteFullName = detail.anagrafica?.nome || fallbackName;
+  const liveTorneiPromise = athleteFullName
+    ? fetchAtletaTorneiPartite(athleteFullName, detail.anagrafica?.societa, detail.id || athleteId).catch(() => null)
+    : Promise.resolve(null);
+
   if (knownCamIds.length > 0) {
     try {
       const results = await Promise.all(
@@ -255,7 +260,7 @@ const loadAthleteSnapshot = async (
             detail.id || athleteId,
             cId,
             undefined,
-            detail.anagrafica?.nome || fallbackName
+            athleteFullName
           ).catch(() => null)
         )
       );
@@ -269,25 +274,29 @@ const loadAthleteSnapshot = async (
     }
   }
 
-  let form = extractRankingForm(detail);
-  let formSource: FormSource = form.length > 0 ? 'ranking' : null;
+  const liveTorneiRes = await liveTorneiPromise;
+  const liveTornei: PartitaTorneoLiveAtleta[] = Array.isArray(liveTorneiRes?.matches) ? liveTorneiRes.matches : [];
 
-  if (championshipMatches.length > 0) {
-    const aggregated = aggregateAthleteMatchStats(
-      detail,
-      championshipMatches,
-      detail.campionatoAttuale?.nome
-    );
-    if (aggregated.badges.length > 0) {
-      form = aggregated.badges.map((b) => ({
-        outcome: b.esito,
-        date: b.data,
-        opponent: b.avversario,
-        event: b.evento,
-        score: b.risultatoSet,
-      }));
-      formSource = aggregated.extraGironeMatches.length > 0 ? 'campionato' : 'ranking';
-    }
+  const aggregated = aggregateAthleteMatchStats(
+    detail,
+    championshipMatches,
+    detail.campionatoAttuale?.nome,
+    liveTornei
+  );
+  let form: AthleteFormMatch[] = aggregated.badges.map((b) => ({
+    outcome: b.esito,
+    date: b.data,
+    opponent: b.avversario,
+    event: b.evento,
+    score: b.risultatoSet,
+  }));
+  let formSource: FormSource = form.length > 0
+    ? (aggregated.extraGironeMatches.length > 0 || aggregated.extraTorneiMatches.length > 0 ? 'campionato' : 'ranking')
+    : null;
+
+  if (form.length === 0) {
+    form = extractRankingForm(detail);
+    formSource = form.length > 0 ? 'ranking' : null;
   }
 
   return { detail, form, formSource, championshipMatches };

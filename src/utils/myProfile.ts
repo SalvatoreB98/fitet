@@ -14,6 +14,7 @@ export interface MyProfileFormMatch {
   data: string;
   avversario: string;
   evento?: string;
+  risultatoSet?: string;
 }
 
 export interface MyProfileSnapshot {

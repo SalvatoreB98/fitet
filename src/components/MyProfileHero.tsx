@@ -606,8 +606,7 @@ export const MyProfileHero: React.FC<MyProfileHeroProps> = ({
                         key={`${match.data}-${match.avversario}-${index}`}
                         className={`my-profile-hero-form-badge ${match.esito === 'V' ? 'is-win' : 'is-loss'
                           } ${index === form.length - 1 ? 'is-latest' : ''}`}
-                        title={`${match.esito === 'V' ? 'Vittoria' : 'Sconfitta'} vs ${match.avversario
-                          }${match.data ? ` · ${match.data}` : ''}`}
+                        title={`${match.esito === 'V' ? 'Vittoria' : 'Sconfitta'} vs ${match.avversario}${match.risultatoSet ? ` (${match.risultatoSet})` : ''}${match.data ? ` · ${match.data}` : ''}${match.evento ? ` · ${match.evento}` : ''}`}
                         aria-label={`${match.esito === 'V' ? 'Vittoria' : 'Sconfitta'} contro ${match.avversario
                           }`}
                       >
