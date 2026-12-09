@@ -10,6 +10,7 @@ export interface EnrichedRankingCampionatoMatch extends PartitaRankingCampionato
   giornata?: number;
   sets?: string[];
   isFromLiveGirone?: boolean;
+  chronoOrder?: number;
 }
 
 export interface EnrichedRankingTorneoMatch extends PartitaRankingTorneo {
@@ -19,6 +20,7 @@ export interface EnrichedRankingTorneoMatch extends PartitaRankingTorneo {
   com?: number;
   garaId?: string;
   playOrder?: number;
+  chronoOrder?: number;
 }
 
 export interface AthleteFormBadge {
@@ -253,9 +255,11 @@ export function aggregateAthleteMatchStats(
         risultatoSet: rm.risultatoSet || matchedLive?.risultatoSet,
         sets: matchedLive?.sets,
         avversarioId: rm.avversarioId || matchedLive?.avversarioId,
+        fase: rm.fase || matchedLive?.fase,
         idt: matchedLive?.idt,
         com: matchedLive?.com,
         garaId: matchedLive?.garaId,
+        playOrder: matchedLive?.playOrder,
       };
     }),
     ...extraTorneiMatches.map((lm) => ({
@@ -353,6 +357,7 @@ export function aggregateAthleteMatchStats(
     dateTs: number;
     subOrder: number;
     tieOrder: number;
+    sourceRef: EnrichedRankingCampionatoMatch | EnrichedRankingTorneoMatch;
   }
 
   const allMatchesWithScore: MatchWithScore[] = [];
@@ -384,6 +389,7 @@ export function aggregateAthleteMatchStats(
       dateTs,
       subOrder: giornataKey * 1000 + idx,
       tieOrder: tieCounter++,
+      sourceRef: m,
     });
   });
 
@@ -399,9 +405,12 @@ export function aggregateAthleteMatchStats(
     const phaseRank = getTorneoPhaseOrder(m.fase);
     // Le partite live tornei arrivano dall'API in ordine decrescente (Finale prima dei Gironi),
     // ma conservano `playOrder` crescente (0 = primo incontro di girone ... N = turno più avanzato).
-    const withinPhaseOrder = m.isFromLiveTorneo
-      ? (typeof m.playOrder === 'number' ? m.playOrder : totalMergedTornei - idx)
-      : idx;
+    const withinPhaseOrder =
+      typeof m.playOrder === 'number'
+        ? m.playOrder
+        : m.isFromLiveTorneo
+          ? totalMergedTornei - idx
+          : idx;
 
     allMatchesWithScore.push({
       esito: m.isVittoria ? 'V' : 'S',
@@ -413,6 +422,7 @@ export function aggregateAthleteMatchStats(
       dateTs,
       subOrder: phaseRank * 10000 + withinPhaseOrder,
       tieOrder: tieCounter++,
+      sourceRef: m,
     });
   });
 
@@ -422,9 +432,15 @@ export function aggregateAthleteMatchStats(
     return a.tieOrder - b.tieOrder;
   });
 
+  // Salva l'indice cronologico crescente (0 = meno recente, N-1 = più recente)
+  // su ogni partita unificata, così ogni vista (slider, elenco, filtri) ordina in modo coerente.
+  allMatchesWithScore.forEach((item, sortedIdx) => {
+    item.sourceRef.chronoOrder = sortedIdx;
+  });
+
   const badges: AthleteFormBadge[] = allMatchesWithScore
     .slice(-5)
-    .map(({ dateTs: _d, subOrder: _s, tieOrder: _t, ...badge }) => badge);
+    .map(({ dateTs: _d, subOrder: _s, tieOrder: _t, sourceRef: _ref, ...badge }) => badge);
 
   return {
     partiteGiocate,

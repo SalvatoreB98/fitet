@@ -13,7 +13,7 @@ import { addRecentAthlete, isValidAthleteHistoryName } from '../utils/history';
 import { TeamLogo } from './TeamLogo';
 import { AthleteAvatar } from './AthleteAvatar';
 import { MatchDetailModal, type MatchDetailItem } from './MatchDetailModal';
-import { aggregateAthleteMatchStats } from '../utils/aggregateAthleteStats';
+import { aggregateAthleteMatchStats, parseMatchDateValue } from '../utils/aggregateAthleteStats';
 import { AthleteStoryModal } from './AthleteStoryModal';
 import { AthleteNotFoundState, AthleteHomonymPicker } from './AthleteNotFoundState';
 import { useModalTransition } from '../utils/useModalTransition';
@@ -499,7 +499,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
       setCanScrollLeft(false);
       setCanScrollRight(sliderRef.current.scrollWidth > sliderRef.current.clientWidth + 10);
     }
-  }, [matchTab, rankingFilter, campionatoPartite, viewMode]);
+  }, [matchTab, rankingFilter, campionatoPartite, torneiLivePartite, viewMode]);
 
   useEffect(() => {
     if (!isTopModal || isPreview) return;
@@ -1725,19 +1725,6 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                 >
                   {/* Sezione Partite: Girone Attivo / Incontri Ufficiali Ranking FITeT */}
                   {(() => {
-                    const parseDateIT = (str: string): number => {
-                      if (!str) return 0;
-                      const parts = str.split('/');
-                      if (parts.length === 3) {
-                        return new Date(parseInt(parts[2], 10), parseInt(parts[1], 10) - 1, parseInt(parts[0], 10)).getTime();
-                      }
-                      const gMatch = str.match(/^G(\d+)$/i);
-                      if (gMatch) {
-                        return Date.now() + parseInt(gMatch[1], 10) * 1000;
-                      }
-                      return 0;
-                    };
-
                     const aggregatedMatches = aggregateAthleteMatchStats(
                       atleta,
                       campionatoPartite,
@@ -1751,7 +1738,8 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                     const totalRankingMatches = totalRankingCampionato + totalRankingTornei;
                     const hasGironeMatches = Boolean(campionatoPartite && campionatoPartite.length > 0);
 
-                    // Build unified ranking matches array (deduplicated campionato + tornei)
+                    // Build unified ranking matches array (deduplicated campionato + tornei),
+                    // sorted in reverse chronological order: most recent first (leftmost / top).
                     const unifiedRankingMatches: Array<{
                       tipo: 'campionato' | 'torneo';
                       data: string;
@@ -1767,6 +1755,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                       isVittoria: boolean;
                       punti?: number;
                       stato?: string;
+                      chronoOrder?: number;
                     }> = [];
 
                     if (rankingFilter === 'tutti' || rankingFilter === 'campionato') {
@@ -1784,6 +1773,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                           isVittoria: m.isVittoria,
                           punti: m.punti,
                           stato: m.stato,
+                          chronoOrder: m.chronoOrder,
                         });
                       });
                     }
@@ -1804,11 +1794,17 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                           isVittoria: m.isVittoria,
                           punti: m.punti,
                           stato: m.stato,
+                          chronoOrder: m.chronoOrder,
                         });
                       });
                     }
 
-                    unifiedRankingMatches.sort((a, b) => parseDateIT(b.data) - parseDateIT(a.data));
+                    unifiedRankingMatches.sort((a, b) => {
+                      if (a.chronoOrder !== undefined && b.chronoOrder !== undefined) {
+                        return b.chronoOrder - a.chronoOrder;
+                      }
+                      return parseMatchDateValue(b.data) - parseMatchDateValue(a.data);
+                    });
 
                     const activeTabResolved: 'girone' | 'ranking' =
                       hasGironeMatches
@@ -1983,24 +1979,28 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                           let matchesToDisplay: MatchCardItem[] = [];
 
                           if (activeTabResolved === 'girone' && campionatoPartite && campionatoPartite.length > 0) {
-                            matchesToDisplay = campionatoPartite.map((m, idx) => {
-                              const matchingRanking = aggregatedMatches.matchedRankingByGironeIndex[idx];
+                            // campionatoPartite arriva in ordine cronologico crescente (G1 -> Gn):
+                            // invertiamo qui per avere la più recente all'inizio (a sinistra / in cima).
+                            matchesToDisplay = campionatoPartite
+                              .map((m, idx) => {
+                                const matchingRanking = aggregatedMatches.matchedRankingByGironeIndex[idx];
 
-                              return {
-                                id: `girone-${idx}`,
-                                tipo: 'girone',
-                                data: matchingRanking?.data || m.data || `G${m.giornata}`,
-                                titolo: atleta.campionatoAttuale?.nome || campionatoNome || 'Campionato Girone',
-                                sottotitolo: squadraCampionato || undefined,
-                                avversario: m.avversario,
-                                avversarioId: matchingRanking?.avversarioId,
-                                giornata: m.giornata,
-                                isVittoria: m.isVittoria,
-                                risultatoSet: m.risultatoSet,
-                                sets: m.sets,
-                                punti: matchingRanking?.punti,
-                              };
-                            });
+                                return {
+                                  id: `girone-${idx}`,
+                                  tipo: 'girone' as const,
+                                  data: matchingRanking?.data || m.data || `G${m.giornata}`,
+                                  titolo: atleta.campionatoAttuale?.nome || campionatoNome || 'Campionato Girone',
+                                  sottotitolo: squadraCampionato || undefined,
+                                  avversario: m.avversario,
+                                  avversarioId: matchingRanking?.avversarioId,
+                                  giornata: m.giornata,
+                                  isVittoria: m.isVittoria,
+                                  risultatoSet: m.risultatoSet,
+                                  sets: m.sets,
+                                  punti: matchingRanking?.punti,
+                                };
+                              })
+                              .reverse();
                           } else if (activeTabResolved === 'ranking' && unifiedRankingMatches.length > 0) {
                             matchesToDisplay = unifiedRankingMatches.map((m, idx) => {
                               const matchingGirone = m.tipo === 'campionato'
@@ -2112,7 +2112,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                                   onClickCapture={handleSliderClickCapture}
                                   className={`atleta-match-slider-container${isDraggingSlider ? ' is-dragging' : ''}${isSettlingSlider ? ' is-settling' : ''}`}
                                 >
-                                  {[...matchesToDisplay].reverse().map((m, idx) => {
+                                  {matchesToDisplay.map((m, idx) => {
                                     const matchDateNorm = normDate(m.data);
                                     const oppNameKey = (m.avversario || '').toUpperCase().trim();
                                     const oppIdKey = m.avversarioId || h2hOpponentIds[oppNameKey] || '';
@@ -2324,7 +2324,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                                 </div>
                               ) : (
                                 <div className="atleta-match-list-container">
-                                  {[...matchesToDisplay].reverse().map((m, idx) => {
+                                  {matchesToDisplay.map((m, idx) => {
                                     const matchDateNorm = normDate(m.data);
                                     const oppNameKey = (m.avversario || '').toUpperCase().trim();
                                     const oppIdKey = m.avversarioId || h2hOpponentIds[oppNameKey] || '';

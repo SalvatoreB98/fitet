@@ -7953,9 +7953,11 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome,
         risultatoSet: rm.risultatoSet || matchedLive?.risultatoSet,
         sets: matchedLive?.sets,
         avversarioId: rm.avversarioId || matchedLive?.avversarioId,
+        fase: rm.fase || matchedLive?.fase,
         idt: matchedLive?.idt,
         com: matchedLive?.com,
-        garaId: matchedLive?.garaId
+        garaId: matchedLive?.garaId,
+        playOrder: matchedLive?.playOrder
       };
     }),
     ...extraTorneiMatches.map((lm) => ({
@@ -8049,7 +8051,8 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome,
       giornata: m.giornata,
       dateTs,
       subOrder: giornataKey * 1e3 + idx,
-      tieOrder: tieCounter++
+      tieOrder: tieCounter++,
+      sourceRef: m
     });
   });
   const totalMergedTornei = mergedTorneiMatches.length;
@@ -8060,7 +8063,7 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome,
       dateTs = Math.min(Date.now(), base + 864e5);
     }
     const phaseRank = getTorneoPhaseOrder(m.fase);
-    const withinPhaseOrder = m.isFromLiveTorneo ? typeof m.playOrder === "number" ? m.playOrder : totalMergedTornei - idx : idx;
+    const withinPhaseOrder = typeof m.playOrder === "number" ? m.playOrder : m.isFromLiveTorneo ? totalMergedTornei - idx : idx;
     allMatchesWithScore.push({
       esito: m.isVittoria ? "V" : "S",
       data: m.data,
@@ -8070,7 +8073,8 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome,
       risultatoSet: m.risultatoSet,
       dateTs,
       subOrder: phaseRank * 1e4 + withinPhaseOrder,
-      tieOrder: tieCounter++
+      tieOrder: tieCounter++,
+      sourceRef: m
     });
   });
   allMatchesWithScore.sort((a, b) => {
@@ -8078,7 +8082,10 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome,
     if (a.subOrder !== b.subOrder) return a.subOrder - b.subOrder;
     return a.tieOrder - b.tieOrder;
   });
-  const badges = allMatchesWithScore.slice(-5).map(({ dateTs: _d, subOrder: _s, tieOrder: _t, ...badge }) => badge);
+  allMatchesWithScore.forEach((item, sortedIdx) => {
+    item.sourceRef.chronoOrder = sortedIdx;
+  });
+  const badges = allMatchesWithScore.slice(-5).map(({ dateTs: _d, subOrder: _s, tieOrder: _t, sourceRef: _ref, ...badge }) => badge);
   return {
     partiteGiocate,
     partiteVinte,
