@@ -841,6 +841,8 @@ export async function fetchTorneoGara(
     cod2?: number;
     tab?: number;
     turno?: number;
+    lite?: boolean;
+    phase?: 'gironi' | 'tabellone' | 'iscritti';
   },
   refresh = false
 ): Promise<TorneoGaraDettaglioResponse> {
@@ -856,10 +858,12 @@ export async function fetchTorneoGara(
   if (options.cod2 !== undefined) params.set('cod2', String(options.cod2));
   if (options.tab !== undefined) params.set('tab', String(options.tab));
   if (options.turno !== undefined) params.set('turno', String(options.turno));
+  if (options.lite) params.set('lite', 'true');
+  if (options.phase) params.set('phase', options.phase);
   if (refresh) params.set('refresh', 'true');
 
   const url = `${API_BASE}/tornei/gara?${params.toString()}`;
-  const cacheKey = `torneo_gara_${options.idt}_${options.com}_${options.gara}_${options.mode || 'ris'}_c${options.cod1 || 0}_t${options.turno || 0}`;
+  const cacheKey = `torneo_gara_${options.idt}_${options.com}_${options.gara}_${options.mode || 'ris'}_c${options.cod1 || 0}_t${options.turno || 0}_${options.lite ? 'lite' : options.phase || 'full'}`;
 
   return fetchWithVenueFallback<TorneoGaraDettaglioResponse>(
     url,

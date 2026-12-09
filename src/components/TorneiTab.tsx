@@ -38,7 +38,6 @@ import {
   subscribeToMyProfile,
   setMyPlayer,
 } from '../utils/myProfile';
-import { simulateTournamentGroups } from '../utils/groupSimulator';
 import { fetchAtleta, searchAtleti } from '../services/api';
 import {
   DettaglioAtleta,
@@ -63,7 +62,7 @@ import './TorneiTab.css';
 import { useSlideDirection } from '../utils/useSlideDirection';
 
 type TorneiPortalView = 'mappa' | 'risultati' | 'programma' | 'miei';
-type GaraPhase = 'tabellone' | 'gironi' | 'iscritti' | 'simulazione';
+type GaraPhase = 'tabellone' | 'gironi' | 'iscritti';
 
 export interface MyTorneoGroupItem {
   key: string;
@@ -181,9 +180,6 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   const [garaSearchQuery, setGaraSearchQuery] = useState<string>('');
   const [iscrittiSortField, setIscrittiSortField] = useState<'puntiIscrizione' | 'puntiClassificaAttuale' | 'posizione'>('puntiIscrizione');
   const [iscrittiSortDir, setIscrittiSortDir] = useState<'desc' | 'asc'>('desc');
-  const [simGroupSize, setSimGroupSize] = useState<4 | 3>(4);
-  const [simShuffleSeed, setSimShuffleSeed] = useState<number | null>(null);
-  const [simForceVersion, setSimForceVersion] = useState<number>(0);
   const [loadingCurrentPoints, setLoadingCurrentPoints] = useState<boolean>(false);
   const [bracketViewMode, setBracketViewMode] = useState<'bracket' | 'cards'>('bracket');
   const [bracketLoading, setBracketLoading] = useState<boolean>(false);
@@ -250,6 +246,13 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   const loadMyAthlete = useCallback(async (playerId: string) => {
     setMyTorneiLoading(true);
     setMyTorneiError(null);
+    const snap = getMyProfileSnapshot();
+    const snapName = (snap?.name || myPlayerName || '').trim();
+    if (snapName) {
+      fetchMyTorneiRegistrations(snapName, snap?.squadra)
+        .then((regs) => setMyUpcomingRegistrations(regs))
+        .catch(() => setMyUpcomingRegistrations([]));
+    }
     try {
       const detail = await fetchAtleta(playerId);
       setMyAthleteDetail(detail);
@@ -257,11 +260,11 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       if (detail.anagrafica?.nome) {
         setMyPlayerName(detail.anagrafica.nome);
       }
-      if (resolvedName) {
+      if (resolvedName && (!snapName || resolvedName !== snapName)) {
         fetchMyTorneiRegistrations(resolvedName, detail.anagrafica?.societa)
           .then((regs) => setMyUpcomingRegistrations(regs))
           .catch(() => setMyUpcomingRegistrations([]));
-      } else {
+      } else if (!resolvedName) {
         setMyUpcomingRegistrations([]);
       }
     } catch (err: any) {
@@ -538,9 +541,9 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   };
 
   useEffect(() => {
-    if (!isActive) return;
+    if (!isActive || portalView === 'miei') return;
     loadTornei(categoryKey, comitId, regFilterId);
-  }, [categoryKey, comitId, regFilterId, isActive]);
+  }, [categoryKey, comitId, regFilterId, isActive, portalView]);
 
   const handleCategoryChange = (newKey: string) => {
     setSelectedTorneo(null);
@@ -1271,6 +1274,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
         anno: gara.anno,
         isDoppio: gara.isDoppio,
         mode: gara.mode,
+        lite: true,
       });
       setGaraData(res);
     } catch {
@@ -1317,7 +1321,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     void reloadGara(selectedGara, { cod1, cod2 });
   };
 
-  const handleOpenPhase = (phase: GaraPhase) => {
+  const handleOpenPhase = async (phase: GaraPhase) => {
     pushTorneoModalStep(3);
     setGaraPhaseTab(phase);
     if (phase === 'iscritti') {
@@ -1326,6 +1330,47 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       setIscrittiSortDir('desc');
     }
     scrollToRoot();
+
+    if (!selectedGara || !garaData) return;
+    const needsGironi = phase === 'gironi' && garaData.gironi.length === 0;
+    const needsTabellone =
+      phase === 'tabellone' &&
+      garaData.partiteTabellone.length === 0 &&
+      (!garaData.allTurniTabellone || garaData.allTurniTabellone.length === 0);
+
+    if (needsGironi || needsTabellone) {
+      setLoadingGara(true);
+      try {
+        const res = await fetchTorneoGara({
+          idt: selectedGara.idt,
+          com: selectedGara.com,
+          gara: selectedGara.garaId,
+          anno: selectedGara.anno,
+          isDoppio: selectedGara.isDoppio,
+          mode: selectedGara.mode,
+          phase,
+        });
+        setGaraData((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...res,
+                iscritti: res.iscritti.length > 0 ? res.iscritti : prev.iscritti,
+                gironi: phase === 'gironi' ? res.gironi : prev.gironi,
+                gironiRanges: res.gironiRanges.length > 0 ? res.gironiRanges : prev.gironiRanges,
+                turniTabellone: res.turniTabellone.length > 0 ? res.turniTabellone : prev.turniTabellone,
+                partiteTabellone: phase === 'tabellone' ? res.partiteTabellone : prev.partiteTabellone,
+                allTurniTabellone:
+                  phase === 'tabellone' ? res.allTurniTabellone : prev.allTurniTabellone,
+              }
+            : res
+        );
+      } catch {
+        // Keep existing lite metadata on transient failure
+      } finally {
+        setLoadingGara(false);
+      }
+    }
   };
 
   const handleToggleIscrittiSort = (field: 'puntiIscrizione' | 'puntiClassificaAttuale' | 'posizione') => {
@@ -1337,9 +1382,9 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     }
   };
 
-  // Arricchimento progressivo dei punti dell'ultima classifica in vigore per gli iscritti non ancora risolti
+  // Arricchimento progressivo dei punti dell'ultima classifica in vigore solo quando l'utente apre Iscritti
   useEffect(() => {
-    if (!garaData?.iscritti || garaData.iscritti.length === 0) {
+    if (garaPhaseTab !== 'iscritti' || !garaData?.iscritti || garaData.iscritti.length === 0) {
       setLoadingCurrentPoints(false);
       return;
     }
@@ -1677,21 +1722,13 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     if (!garaData) return [];
 
     if (garaData.mode === 'iscrizioni') {
-      const phases: AvailablePhase[] = [
+      return [
         {
           key: 'iscritti',
           title: 'Iscritti',
           description: `${activeIscritti.length} ${activeIscritti.length === 1 ? 'iscritto' : 'iscritti'} • Elenco partecipanti`,
         },
       ];
-      if (activeIscritti.length > 0) {
-        phases.push({
-          key: 'simulazione',
-          title: 'Simula Gironi',
-          description: `Anteprima gironi da ${activeIscritti.length} iscritti • Regolamento FITeT`,
-        });
-      }
-      return phases;
     }
 
     const bracketMatches =
@@ -1699,50 +1736,42 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       (garaData.allTurniTabellone?.reduce((total, t) => total + t.matches.length, 0) || 0);
 
     const phases: AvailablePhase[] = [];
-    if (bracketMatches > 0) {
+    if (garaData.turniTabellone.length > 0 || bracketMatches > 0) {
       phases.push({
         key: 'tabellone',
         title: 'Eliminazione diretta',
-        description: `${garaData.turniTabellone.length} ${garaData.turniTabellone.length === 1 ? 'turno' : 'turni'} • Tabellone e incontri`,
+        description:
+          garaData.turniTabellone.length > 1
+            ? `${garaData.turniTabellone.length} turni • Tabellone e incontri`
+            : 'Tabellone e incontri eliminatori',
       });
     }
-    if (garaData.gironiRanges.length > 0) {
+    if (garaData.gironiRanges.length > 0 || garaData.gironi.length > 0) {
       phases.push({
         key: 'gironi',
         title: 'Gironi di qualificazione',
         description:
           garaData.gironiRanges.length > 1
             ? `${garaData.gironiRanges.length} gruppi di gironi • Classifiche e incontri`
-            : 'Classifiche e incontri dei gironi',
+            : `${garaData.gironi.length > 0 ? `${garaData.gironi.length} gironi • ` : ''}Classifiche e incontri dei gironi`,
+      });
+    }
+    if (activeIscritti.length > 0) {
+      phases.push({
+        key: 'iscritti',
+        title: 'Iscritti',
+        description: `${activeIscritti.length} ${activeIscritti.length === 1 ? 'iscritto' : 'iscritti'} • Elenco partecipanti`,
       });
     }
     return phases;
-  }, [garaData]);
+  }, [garaData, activeIscritti.length]);
 
   const phaseTitle =
     garaPhaseTab === 'tabellone'
       ? 'Eliminazione diretta'
       : garaPhaseTab === 'gironi'
         ? 'Gironi di qualificazione'
-        : garaPhaseTab === 'simulazione'
-          ? 'Simulazione Gironi'
-          : 'Iscritti';
-
-  const simulationResult = useMemo(() => {
-    if (garaPhaseTab !== 'simulazione' || !garaData?.iscritti?.length) return null;
-    return simulateTournamentGroups(garaData.iscritti, {
-      groupSize: simGroupSize,
-      shuffleTies: simShuffleSeed !== null,
-      seed: simShuffleSeed ?? undefined,
-    });
-  }, [garaPhaseTab, garaData?.iscritti, simGroupSize, simShuffleSeed, simForceVersion]);
-
-  const handleForceRegenerateSimulation = async () => {
-    setSimForceVersion((v) => v + 1);
-    if (selectedGara) {
-      await reloadGara(selectedGara, {}, true);
-    }
-  };
+        : 'Iscritti';
 
   const activeTurnoValue =
     garaData?.activeTurno
@@ -2269,15 +2298,19 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                                 <div className="match-cards-grid match-cards-grid--animated">
                                   {gir.partite.map((m, mi) => (
                                     <div key={mi} className="match-card">
-                                      {m.sets.length > 0 && (
+                                      {(m.sets.length > 0 || m.schedule) && (
                                         <div className="torneo-card-top">
                                           <span className="athlete-mobile-meta">Incontro #{mi + 1}</span>
                                           <div className="torneo-match-sets">
-                                            {m.sets.map((s, si) => (
-                                              <span key={si} className="torneo-set-chip">
-                                                {s.p1}-{s.p2}
-                                              </span>
-                                            ))}
+                                            {m.sets.length > 0 ? (
+                                              m.sets.map((s, si) => (
+                                                <span key={si} className="torneo-set-chip">
+                                                  {s.p1}-{s.p2}
+                                                </span>
+                                              ))
+                                            ) : (
+                                              <span className="torneo-set-chip">{m.schedule}</span>
+                                            )}
                                           </div>
                                         </div>
                                       )}
@@ -2382,18 +2415,6 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
                   >
                     <i className={`bi bi-arrow-clockwise ${loadingGara ? 'spin' : ''}`} aria-hidden="true"></i>
                     <span>{loadingGara ? 'Aggiorno...' : 'Aggiorna'}</span>
-                  </button>
-                )}
-
-                {activeIscritti.length > 0 && (
-                  <button
-                    type="button"
-                    className="tornei-sort-pill is-active sim-launch-btn"
-                    onClick={() => handleOpenPhase('simulazione')}
-                    title="Genera anteprima gironi secondo regolamento FITeT"
-                  >
-                    <i className="bi bi-grid-3x3-gap" aria-hidden="true"></i>
-                    <span>Simula Gironi</span>
                   </button>
                 )}
               </div>
@@ -2632,233 +2653,6 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
             </>
           )}
 
-          {garaPhaseTab === 'simulazione' && garaData && simulationResult && (() => {
-            const myProfile = getMyProfileSnapshot();
-            const normStr = (s?: string) => (s || '').toLowerCase().replace(/\s+/g, ' ').trim();
-            const myNameNorm = normStr(myPlayerName || myProfile?.name);
-            const myClubNorm = normStr(myProfile?.squadra);
-            const searchQ = normStr(garaSearchQuery);
-
-            const breakdownText =
-              simulationResult.reducedGroupsCount > 0
-                ? `${simulationResult.numGroups} gironi: ${simulationResult.fullGroupsCount} da ${simulationResult.groupSize}, ${simulationResult.reducedGroupsCount} da ${simulationResult.groupSize - 1}`
-                : `${simulationResult.numGroups} ${simulationResult.numGroups === 1 ? 'girone' : 'gironi'} da ${simulationResult.groupSize}`;
-
-            return (
-              <>
-                <div className="tornei-phase-toolbar sim-toolbar">
-                  <div className="pill-switcher-container">
-                    <button
-                      type="button"
-                      className={`pill-switcher-btn ${simGroupSize === 4 ? 'active' : ''}`}
-                      onClick={() => setSimGroupSize(4)}
-                    >
-                      Gironi da 4
-                    </button>
-                    <button
-                      type="button"
-                      className={`pill-switcher-btn ${simGroupSize === 3 ? 'active' : ''}`}
-                      onClick={() => setSimGroupSize(3)}
-                    >
-                      Gironi da 3
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    className={`tornei-sort-pill ${simShuffleSeed !== null ? 'is-active' : ''}`}
-                    onClick={() => setSimShuffleSeed(Date.now())}
-                    title="Sorteggia casualmente gli atleti a pari punti"
-                  >
-                    <i className="bi bi-shuffle" aria-hidden="true"></i>
-                    <span>Rimescola pari punti</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="tornei-sort-pill"
-                    onClick={handleForceRegenerateSimulation}
-                    disabled={loadingGara}
-                    title="Ricarica gli iscritti aggiornati e ricalcola i gironi"
-                  >
-                    <i className={`bi bi-arrow-clockwise ${loadingGara ? 'spin' : ''}`} aria-hidden="true"></i>
-                    <span>{loadingGara ? 'Rigenerazione...' : 'Rigenera'}</span>
-                  </button>
-
-                  {simShuffleSeed !== null && (
-                    <button
-                      type="button"
-                      className="tornei-sort-pill"
-                      onClick={() => setSimShuffleSeed(null)}
-                      title="Ripristina ordinamento iniziale"
-                    >
-                      <i className="bi bi-arrow-counterclockwise" aria-hidden="true"></i>
-                      <span>Ordine stabile</span>
-                    </button>
-                  )}
-
-                  <div className="tornei-search sim-search">
-                    <i className="bi bi-search tornei-search-icon" aria-hidden="true"></i>
-                    <input
-                      type="search"
-                      className="tornei-search-input"
-                      placeholder="Cerca atleta o società..."
-                      value={garaSearchQuery}
-                      onChange={(e) => setGaraSearchQuery(e.target.value)}
-                      aria-label="Cerca atleta o società nei gironi simulati"
-                    />
-                  </div>
-                </div>
-
-                <div className="sim-summary-bar">
-                  <span className="sim-summary-pill">
-                    <i className="bi bi-people" aria-hidden="true"></i>
-                    <strong>{simulationResult.totalConfirmed}</strong> confermati
-                  </span>
-                  <span className="sim-summary-pill">
-                    <i className="bi bi-grid-3x3" aria-hidden="true"></i>
-                    {breakdownText}
-                  </span>
-                  {simulationResult.numGroups > 0 && (
-                    <span className="sim-summary-pill">
-                      <i className="bi bi-diagram-3" aria-hidden="true"></i>
-                      {simulationResult.bestThirdsNeeded > 0
-                        ? `Tabellone da ${simulationResult.bracketSize}: ${simulationResult.qualifiersDirect} qualificati + ${simulationResult.bestThirdsNeeded} migliori terzi`
-                        : `Tabellone da ${simulationResult.bracketSize}: ${simulationResult.qualifiersDirect} qualificati diretti`}
-                    </span>
-                  )}
-                  {simulationResult.swappedCount > 0 && (
-                    <span className="sim-summary-pill sim-summary-swap">
-                      <i className="bi bi-arrow-left-right" aria-hidden="true"></i>
-                      {simulationResult.swappedCount} spostamenti stessa società
-                    </span>
-                  )}
-                </div>
-
-                <div className="tornei-phase-body">
-                  {simulationResult.groups.length > 0 ? (
-                    <div className="sim-groups-grid">
-                      {simulationResult.groups.map((group) => {
-                        const hasSearchMatch = Boolean(
-                          searchQ &&
-                          group.players.some(
-                            (entry) =>
-                              normStr(entry.player.nome).includes(searchQ) ||
-                              normStr(entry.club).includes(searchQ)
-                          )
-                        );
-                        const hasUserMatch = group.players.some((entry) => {
-                          const isMe =
-                            (myPlayerId && entry.player.atletaId === myPlayerId) ||
-                            (myNameNorm && normStr(entry.player.nome) === myNameNorm);
-                          const isMyClub = Boolean(myClubNorm && normStr(entry.club).includes(myClubNorm));
-                          return isMe || isMyClub;
-                        });
-
-                        return (
-                          <section
-                            key={group.groupNumber}
-                            className={`sim-group-box${hasSearchMatch ? ' is-search-match' : ''}${hasUserMatch ? ' is-user-group' : ''}`}
-                          >
-                            <header className="sim-group-head">
-                              <span className="sim-group-title">Girone {group.groupNumber}</span>
-                              <div className="sim-group-head-meta">
-                                {group.hasClubConflict && (
-                                  <span
-                                    className="sim-conflict-badge"
-                                    title="Conflitto di società non risolvibile nella stessa fascia"
-                                  >
-                                    Conflitto soc.
-                                  </span>
-                                )}
-                                <span className="sim-group-size">da {group.players.length}</span>
-                              </div>
-                            </header>
-
-                            <ul className="sim-group-list">
-                              {group.players.map((entry) => {
-                                const isMe =
-                                  (myPlayerId && entry.player.atletaId === myPlayerId) ||
-                                  (myNameNorm && normStr(entry.player.nome) === myNameNorm);
-                                const isMyClub = Boolean(
-                                  myClubNorm && normStr(entry.club).includes(myClubNorm)
-                                );
-                                const isRowMatch = Boolean(
-                                  searchQ &&
-                                  (normStr(entry.player.nome).includes(searchQ) ||
-                                    normStr(entry.club).includes(searchQ))
-                                );
-
-                                return (
-                                  <li
-                                    key={`${group.groupNumber}-${entry.seed}-${entry.player.nome}`}
-                                    className={`sim-player-row${isMe ? ' is-my-athlete' : isMyClub ? ' is-my-club' : ''}${isRowMatch ? ' is-row-match' : ''}`}
-                                  >
-                                    <span className="sim-player-seed" title={`Testa di serie #${entry.seed} (Fascia ${entry.tier})`}>
-                                      #{entry.seed}
-                                      {entry.isTieGroup && (
-                                        <i
-                                          className="bi bi-shuffle sim-tie-icon"
-                                          title={`Pari merito (${entry.points.toLocaleString('it-IT')} pt): posizione soggetta a sorteggio`}
-                                          aria-label="Soggetto a sorteggio"
-                                        ></i>
-                                      )}
-                                    </span>
-
-                                    <AthleteAvatar
-                                      atletaId={entry.player.atletaId || undefined}
-                                      nome={entry.player.nome}
-                                      size={28}
-                                      className="tornei-avatar"
-                                    />
-
-                                    <div className="sim-player-main">
-                                      <button
-                                        type="button"
-                                        className="athlete-link-btn sim-player-name-btn"
-                                        onClick={() => handleAthleteClick(entry.player.atletaId, entry.player.nome)}
-                                      >
-                                        <span>{entry.player.nome}</span>
-                                      </button>
-                                      <span className="sim-player-club">
-                                        {entry.club || '—'}
-                                      </span>
-                                    </div>
-
-                                    <div className="sim-player-right">
-                                      <span className="sim-player-points">
-                                        {entry.points > 0 ? entry.points.toLocaleString('it-IT') : 'N.C.'}
-                                      </span>
-                                      {entry.swappedForClubConflict && (
-                                        <span
-                                          className="sim-swap-badge"
-                                          title={
-                                            entry.originalGroupNumber
-                                              ? `Spostato dal Girone ${entry.originalGroupNumber} per vincolo stessa società`
-                                              : 'Spostato per vincolo stessa società'
-                                          }
-                                        >
-                                          Spostato
-                                        </span>
-                                      )}
-                                    </div>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </section>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="tornei-empty-box">
-                      Nessun iscritto confermato disponibile per simulare i gironi.
-                    </div>
-                  )}
-                </div>
-              </>
-            );
-          })()}
         </div>
       );
     } else if (selectedGara) {
