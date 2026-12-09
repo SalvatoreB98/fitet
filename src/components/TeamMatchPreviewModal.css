@@ -997,7 +997,21 @@
   color: var(--text-muted);
 }
 
-/* Calendario match card future preview button */
+/* Calendario match card preview & referto actions */
+.match-card-bottom-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.match-card-bottom-actions .btn-referto-link,
+.match-card-bottom-actions .btn-ai-preview-link {
+  margin-left: 0;
+}
+
 .match-card.has-preview {
   cursor: pointer;
 }

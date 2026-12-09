@@ -839,8 +839,6 @@ export const CalendarioTab: React.FC<CalendarioTabProps> = ({
                     const isDraw = m.vincitore === 'pareggio';
                     const hasReferto = Boolean(m.refertoUrl && shouldShowReferto(m));
                     const canOpenPreview =
-                      !m.disputato &&
-                      !hasReferto &&
                       !isByeTeamName(m.squadraCasa) &&
                       !isByeTeamName(m.squadraOspite);
                     const matchVideosList = getVideosForMatch(m);
@@ -851,8 +849,9 @@ export const CalendarioTab: React.FC<CalendarioTabProps> = ({
                         key={m.id}
                         className={`match-card ${hasReferto ? 'has-referto' : ''} ${canOpenPreview ? 'has-preview' : ''}`}
                         onClick={() => {
-                          if (hasReferto) handleOpenReferto(m);
+                          if (m.disputato && hasReferto) handleOpenReferto(m);
                           else if (canOpenPreview) setSelectedPreviewMatch(m);
+                          else if (hasReferto) handleOpenReferto(m);
                         }}
                       >
                         <div className="match-card-top">
@@ -984,33 +983,37 @@ export const CalendarioTab: React.FC<CalendarioTabProps> = ({
                                 </button>
                               )}
                             </div>
-                            {hasReferto && (
-                              <button
-                                type="button"
-                                className="btn-referto-link"
-                                title="Visualizza referto di gara e risultati completi"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleOpenReferto(m);
-                                }}
-                              >
-                                <span>Referto</span>
-                                <i className="bi bi-chevron-right ms-1"></i>
-                              </button>
-                            )}
-                            {canOpenPreview && (
-                              <button
-                                type="button"
-                                className="btn-ai-preview-link"
-                                title="Anteprima incontro, valutazione giocatori e pronostico IA"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedPreviewMatch(m);
-                                }}
-                              >
-                                <i className="bi bi-stars" aria-hidden="true"></i>
-                                <span>Pronostico IA</span>
-                              </button>
+                            {(canOpenPreview || hasReferto) && (
+                              <div className="match-card-bottom-actions">
+                                {canOpenPreview && (
+                                  <button
+                                    type="button"
+                                    className="btn-ai-preview-link"
+                                    title="Anteprima incontro, valutazione giocatori e pronostico IA"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedPreviewMatch(m);
+                                    }}
+                                  >
+                                    <i className="bi bi-stars" aria-hidden="true"></i>
+                                    <span>Pronostico IA</span>
+                                  </button>
+                                )}
+                                {hasReferto && (
+                                  <button
+                                    type="button"
+                                    className="btn-referto-link"
+                                    title="Visualizza referto di gara e risultati completi"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleOpenReferto(m);
+                                    }}
+                                  >
+                                    <span>Referto</span>
+                                    <i className="bi bi-chevron-right ms-1"></i>
+                                  </button>
+                                )}
+                              </div>
                             )}
                           </div>
                         )}
