@@ -461,6 +461,28 @@ export interface PartitaCampionatoAtleta {
   isVittoria: boolean;
 }
 
+export interface PartitaTorneoLiveAtleta {
+  data: string;
+  torneo: string;
+  gara: string;
+  avversario: string;
+  avversarioId?: string;
+  risultatoSet: string;
+  sets: string[];
+  fase: string;
+  risultato: 'V' | 'S';
+  isVittoria: boolean;
+  idt?: number;
+  com?: number;
+  garaId?: string;
+  isFromLiveTorneo?: boolean;
+}
+
+export interface AtletaTorneiPartiteResponse {
+  matches: PartitaTorneoLiveAtleta[];
+  torneiChecked: number;
+}
+
 export interface AtletaCampionatoPartiteResponse {
   camId: string;
   campionatoNome?: string;

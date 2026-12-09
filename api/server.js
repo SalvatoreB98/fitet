@@ -7846,10 +7846,11 @@ var parseMatchDateValue = (value) => {
   }
   return 0;
 };
-function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome) {
+function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome, torneiLivePartite) {
   const rankingCampionato = atleta?.partiteRanking?.campionato || [];
   const rankingTornei = atleta?.partiteRanking?.tornei || [];
   const gironeMatches = campionatoPartite || [];
+  const liveTorneiMatches = torneiLivePartite || [];
   const usedRankingIdx = /* @__PURE__ */ new Set();
   const matchedRankingByGironeIndex = [];
   const matchedGironeByRankingIndex = /* @__PURE__ */ new Map();
@@ -7910,8 +7911,70 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome)
   const campionatoVinte = mergedCampionatoMatches.filter((m) => m.isVittoria).length;
   const campionatoPerse = campionatoGiocate - campionatoVinte;
   const campionatoPercentuale = campionatoGiocate > 0 ? Math.round(campionatoVinte / campionatoGiocate * 100) : 0;
-  const torneiGiocate = rankingTornei.length;
-  const torneiVinte = rankingTornei.filter((m) => m.isVittoria).length;
+  const usedRankingTorneoIdx = /* @__PURE__ */ new Set();
+  const matchedLiveTorneoByRankingIdx = /* @__PURE__ */ new Map();
+  const extraTorneiMatches = [];
+  const areTorneoDatesCompatible = (a, b) => {
+    const tsA = parseMatchDateValue(a);
+    const tsB = parseMatchDateValue(b);
+    if (!tsA || !tsB) return true;
+    return Math.abs(tsA - tsB) <= 4 * 864e5;
+  };
+  for (const lm of liveTorneiMatches) {
+    const targetOpp = normOpp(lm.avversario);
+    let matchIdx = rankingTornei.findIndex(
+      (rm, rIdx) => !usedRankingTorneoIdx.has(rIdx) && normOpp(rm.avversario) === targetOpp && rm.isVittoria === lm.isVittoria && areTorneoDatesCompatible(rm.data, lm.data)
+    );
+    if (matchIdx === -1) {
+      matchIdx = rankingTornei.findIndex(
+        (rm, rIdx) => !usedRankingTorneoIdx.has(rIdx) && isSameOpponent(rm.avversario, lm.avversario) && rm.isVittoria === lm.isVittoria && areTorneoDatesCompatible(rm.data, lm.data)
+      );
+    }
+    if (matchIdx === -1) {
+      matchIdx = rankingTornei.findIndex(
+        (rm, rIdx) => !usedRankingTorneoIdx.has(rIdx) && normOpp(rm.avversario) === targetOpp && areTorneoDatesCompatible(rm.data, lm.data)
+      );
+    }
+    if (matchIdx !== -1) {
+      usedRankingTorneoIdx.add(matchIdx);
+      matchedLiveTorneoByRankingIdx.set(matchIdx, lm);
+    } else {
+      extraTorneiMatches.push(lm);
+    }
+  }
+  const mergedTorneiMatches = [
+    ...rankingTornei.map((rm, rIdx) => {
+      const matchedLive = matchedLiveTorneoByRankingIdx.get(rIdx);
+      return {
+        ...rm,
+        risultatoSet: rm.risultatoSet || matchedLive?.risultatoSet,
+        sets: matchedLive?.sets,
+        avversarioId: rm.avversarioId || matchedLive?.avversarioId,
+        idt: matchedLive?.idt,
+        com: matchedLive?.com,
+        garaId: matchedLive?.garaId
+      };
+    }),
+    ...extraTorneiMatches.map((lm) => ({
+      data: lm.data,
+      torneo: lm.torneo,
+      gara: lm.gara,
+      avversario: lm.avversario,
+      avversarioId: lm.avversarioId,
+      risultatoSet: lm.risultatoSet,
+      sets: lm.sets,
+      fase: lm.fase,
+      risultato: lm.risultato,
+      isVittoria: lm.isVittoria,
+      stato: "G",
+      idt: lm.idt,
+      com: lm.com,
+      garaId: lm.garaId,
+      isFromLiveTorneo: true
+    }))
+  ];
+  const torneiGiocate = mergedTorneiMatches.length;
+  const torneiVinte = mergedTorneiMatches.filter((m) => m.isVittoria).length;
   const torneiPerse = torneiGiocate - torneiVinte;
   const parsedRankingCount = rankingCampionato.length + rankingTornei.length;
   const riepilogoGiocate = atleta?.riepilogo?.partiteGiocate ?? 0;
@@ -7920,18 +7983,17 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome)
   let partiteGiocate = campionatoGiocate + torneiGiocate;
   let partiteVinte = campionatoVinte + torneiVinte;
   let partitePerse = campionatoPerse + torneiPerse;
+  const totalExtraCount = extraGironeMatches.length + extraTorneiMatches.length;
+  const totalExtraWins = extraGironeMatches.filter((m) => m.isVittoria).length + extraTorneiMatches.filter((m) => m.isVittoria).length;
+  const totalExtraLosses = totalExtraCount - totalExtraWins;
   if (parsedRankingCount === 0 && riepilogoGiocate > partiteGiocate) {
-    const extraWins = extraGironeMatches.filter((m) => m.isVittoria).length;
-    const extraLosses = extraGironeMatches.length - extraWins;
-    partiteGiocate = riepilogoGiocate + extraGironeMatches.length;
-    partiteVinte = riepilogoVinte + extraWins;
-    partitePerse = riepilogoPerse + extraLosses;
+    partiteGiocate = riepilogoGiocate + totalExtraCount;
+    partiteVinte = riepilogoVinte + totalExtraWins;
+    partitePerse = riepilogoPerse + totalExtraLosses;
   } else if (riepilogoGiocate > parsedRankingCount && parsedRankingCount > 0) {
-    const extraWins = extraGironeMatches.filter((m) => m.isVittoria).length;
-    const extraLosses = extraGironeMatches.length - extraWins;
-    partiteGiocate = riepilogoGiocate + extraGironeMatches.length;
-    partiteVinte = riepilogoVinte + extraWins;
-    partitePerse = riepilogoPerse + extraLosses;
+    partiteGiocate = riepilogoGiocate + totalExtraCount;
+    partiteVinte = riepilogoVinte + totalExtraWins;
+    partitePerse = riepilogoPerse + totalExtraLosses;
   }
   const percentualePositiva = partiteGiocate > 0 ? Math.round(partiteVinte / partiteGiocate * 100) : atleta?.riepilogo?.percentualePositiva ?? 0;
   let maxRankingDateTs = 0;
@@ -7963,8 +8025,16 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome)
     });
     seqOrder++;
   }
-  for (const m of rankingTornei) {
-    const ts = parseMatchDateValue(m.data) || seqOrder;
+  for (const m of mergedTorneiMatches) {
+    let ts = parseMatchDateValue(m.data);
+    if (ts === 0 && m.isFromLiveTorneo) {
+      const base = maxRankingDateTs > 0 ? maxRankingDateTs : Date.now() - 7 * 864e5;
+      ts = base + 864e5 + seqOrder;
+    } else if (ts === 0) {
+      ts = seqOrder;
+    } else {
+      ts = ts + seqOrder;
+    }
     allMatchesWithScore.push({
       esito: m.isVittoria ? "V" : "S",
       data: m.data,
@@ -7993,6 +8063,8 @@ function aggregateAthleteMatchStats(atleta, campionatoPartite, fallbackCampNome)
     matchedRankingByGironeIndex,
     extraGironeMatches,
     mergedCampionatoMatches,
+    extraTorneiMatches,
+    mergedTorneiMatches,
     badges
   };
 }
@@ -10794,6 +10866,26 @@ import { createClient as createClient8 } from "@supabase/supabase-js";
 var BASE_URL2 = "https://portale.fitet.org/risultati/tornei";
 var TABLE_NAME = "torneo_registrations";
 var UPSERT_CHUNK_SIZE = 500;
+var RECENT_TOURNAMENT_RETENTION_DAYS = 45;
+function parseItalianDateMs(value) {
+  if (!value) return null;
+  const s = value.trim();
+  const dmy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$/);
+  if (dmy) {
+    const day = parseInt(dmy[1], 10);
+    const month = parseInt(dmy[2], 10) - 1;
+    let year = parseInt(dmy[3], 10);
+    if (year < 100) year += 2e3;
+    const ms = new Date(year, month, day).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  const ymd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (ymd) {
+    const ms = new Date(parseInt(ymd[1], 10), parseInt(ymd[2], 10) - 1, parseInt(ymd[3], 10)).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
 function normalizeRegistrationText(value) {
   return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-zA-Z0-9\s]/g, " ").replace(/\s+/g, " ").trim().toUpperCase();
 }
@@ -10973,13 +11065,21 @@ var TorneoRegistrationsService = class {
   }
   async cleanupFinishedTornei(activeKeys) {
     if (!this.supabase) return 0;
-    const { data, error } = await this.supabase.from(TABLE_NAME).select("torneo_key");
+    const { data, error } = await this.supabase.from(TABLE_NAME).select("torneo_key, data");
     if (error || !data) return 0;
-    const staleKeys = Array.from(
-      new Set(
-        data.map((r) => r.torneo_key).filter((k) => k && !activeKeys.has(k))
-      )
-    );
+    const cutoffMs = Date.now() - RECENT_TOURNAMENT_RETENTION_DAYS * 24 * 60 * 60 * 1e3;
+    const keyDates = /* @__PURE__ */ new Map();
+    for (const r of data) {
+      if (!r.torneo_key) continue;
+      if (!keyDates.has(r.torneo_key)) {
+        keyDates.set(r.torneo_key, parseItalianDateMs(r.data));
+      }
+    }
+    const staleKeys = Array.from(keyDates.entries()).filter(([k, dateMs]) => {
+      if (activeKeys.has(k)) return false;
+      if (dateMs !== null && dateMs >= cutoffMs) return false;
+      return true;
+    }).map(([k]) => k);
     if (staleKeys.length === 0) return 0;
     const { error: delErr } = await this.supabase.from(TABLE_NAME).delete().in("torneo_key", staleKeys);
     if (delErr) {
@@ -10989,10 +11089,15 @@ var TorneoRegistrationsService = class {
     return staleKeys.length;
   }
   /**
-   * Legge da Supabase i tornei in programma a cui l'atleta risulta iscritto.
+   * Legge da Supabase i tornei a cui l'atleta risulta iscritto.
    * Zero chiamate a FITeT, zero parsing HTML.
+   *
+   * - `includeRecentPlayed = false` (default, per la tab Tornei "In programma"):
+   *   restituisce i tornei futuri o in corso negli ultimi 2 giorni.
+   * - `includeRecentPlayed = true` (per recuperare partite live dei tornei in corso/recenti):
+   *   restituisce tutte le registrazioni presenti in tabella.
    */
-  async getUpcomingForAthlete(athleteName, societa) {
+  async getUpcomingForAthlete(athleteName, societa, options) {
     if (!this.supabase) return [];
     const nameNorm = normalizeRegistrationText(athleteName);
     if (!nameNorm) return [];
@@ -11007,7 +11112,20 @@ var TorneoRegistrationsService = class {
     }
     const rows = data || [];
     const socNorm = normalizeRegistrationText(societa || "");
-    const filtered = socNorm ? rows.filter((r) => societiesMatch(r.societa_norm || "", socNorm)) : rows;
+    const includeRecentPlayed = options?.includeRecentPlayed === true;
+    const recentUpcomingCutoffMs = Date.now() - 3 * 24 * 60 * 60 * 1e3;
+    const filtered = rows.filter((r) => {
+      if (socNorm && !societiesMatch(r.societa_norm || "", socNorm)) {
+        return false;
+      }
+      if (!includeRecentPlayed) {
+        const dateMs = parseItalianDateMs(r.data);
+        if (dateMs !== null && dateMs < recentUpcomingCutoffMs) {
+          return false;
+        }
+      }
+      return true;
+    });
     const grouped = /* @__PURE__ */ new Map();
     for (const row of filtered) {
       const groupKey = `${row.com}-${row.idt}`;
@@ -11088,6 +11206,287 @@ async function runVideoSync() {
 }
 async function runTorneiRegistrationsSync() {
   return torneoRegistrationsService.syncUpcomingRegistrations();
+}
+
+// server/services/atletaTorneiMatchesService.ts
+var BASE_URL3 = "https://portale.fitet.org/risultati/tornei";
+var GARA_MATCHES_LIVE_TTL_MS = 15 * 60 * 1e3;
+var GARA_MATCHES_DONE_TTL_MS = 2 * 60 * 60 * 1e3;
+function tokenSetKey(normText) {
+  return normText.split(" ").filter(Boolean).sort().join(" ");
+}
+function isSameAthleteName(candNorm, candTokens, targetNorm, targetTokens) {
+  if (!candNorm || !targetNorm) return false;
+  if (candNorm === targetNorm) return true;
+  if (candTokens && targetTokens && candTokens.includes(" ") && candTokens === targetTokens) {
+    return true;
+  }
+  return false;
+}
+function isByeOrEmptyName(name) {
+  const clean = (name || "").trim().toUpperCase();
+  if (!clean) return true;
+  return clean === "BYE" || clean === "---" || clean === "-" || clean === "N.D." || /^BYE\b/.test(clean);
+}
+function cleanMojibake(text) {
+  return (text || "").replace(/Â°/g, "\xB0").replace(/Âª/g, "\xAA").trim();
+}
+function formatShortPhaseLabel(label) {
+  const lower = (label || "").toLowerCase();
+  if (lower.includes("finale") && !lower.includes("semi") && !lower.includes("quart") && !lower.includes("ottav")) {
+    return "FIN";
+  }
+  if (lower.includes("semi")) return "SF";
+  if (lower.includes("quart")) return "QF";
+  if (lower.includes("ottav")) return "1/8";
+  if (lower.includes("sedices") || lower.includes("16")) return "1/16";
+  if (lower.includes("32")) return "1/32";
+  if (lower.includes("64")) return "1/64";
+  if (lower.includes("128")) return "1/128";
+  return label.trim() || "TAB";
+}
+function toCachedMatch(m, fase, orderIndex) {
+  if (isByeOrEmptyName(m.atleta1) || isByeOrEmptyName(m.atleta2)) return null;
+  let vincitore = m.vincitore;
+  if (vincitore === null) {
+    if (m.set1 > m.set2) vincitore = 1;
+    else if (m.set2 > m.set1) vincitore = 2;
+    else return null;
+  }
+  if (m.set1 === 0 && m.set2 === 0 && m.sets.length === 0) return null;
+  const atleta1Norm = normalizeRegistrationText(m.atleta1);
+  const atleta2Norm = normalizeRegistrationText(m.atleta2);
+  if (!atleta1Norm || !atleta2Norm) return null;
+  return {
+    atleta1: m.atleta1,
+    atleta1Norm,
+    atleta1Tokens: tokenSetKey(atleta1Norm),
+    atleta1Id: m.atleta1Id || null,
+    societa1Norm: normalizeRegistrationText(m.societa1 || ""),
+    atleta2: m.atleta2,
+    atleta2Norm,
+    atleta2Tokens: tokenSetKey(atleta2Norm),
+    atleta2Id: m.atleta2Id || null,
+    societa2Norm: normalizeRegistrationText(m.societa2 || ""),
+    set1: m.set1,
+    set2: m.set2,
+    sets: m.sets || [],
+    vincitore,
+    fase,
+    orderIndex
+  };
+}
+async function loadGaraAllMatches(idt, com, anno, garaId, torneoDateMs, forceRefresh = false) {
+  const cacheKey = `torneo_gara_live_matches_${idt}_${com}_${anno}_${garaId}`;
+  if (!forceRefresh) {
+    const cached = cacheService.get(cacheKey);
+    if (cached) return cached;
+  }
+  const mapping = athleteResolver.getMapping();
+  const gestioneUrl = `${BASE_URL3}/gestione_gare_n.php?ANNO=${anno}&GARA=${encodeURIComponent(
+    garaId
+  )}&IDT=${idt}&COM=${com}&TAB=0`;
+  const gestioneHtml = await FitetClient.fetchHtml(gestioneUrl, false, void 0, forceRefresh).catch(() => "");
+  const meta = parseGestioneGara(gestioneHtml, mapping);
+  if (meta.gironiRanges.length === 0 && meta.turniTabellone.length === 0) {
+    const emptyPayload = {
+      titoloGara: meta.titoloGara || `Gara ${garaId}`,
+      matches: []
+    };
+    cacheService.set(cacheKey, emptyPayload, GARA_MATCHES_LIVE_TTL_MS);
+    return emptyPayload;
+  }
+  const allMatches = [];
+  let seq = 0;
+  if (meta.gironiRanges.length > 0) {
+    const maxCod = Math.max(...meta.gironiRanges.map((r) => r.cod2), 1);
+    const minCod = Math.min(...meta.gironiRanges.map((r) => r.cod1), 1);
+    const bulkUrl = `${BASE_URL3}/risultati.php?COD_1=${minCod}&COD_2=${maxCod}&IDT=${idt}&ANNO=${anno}&GARA=${encodeURIComponent(
+      garaId
+    )}&COM=${com}`;
+    let gironi = parseRisultatiGironi(
+      await FitetClient.fetchHtml(bulkUrl, false, void 0, forceRefresh).catch(() => ""),
+      mapping
+    );
+    if (gironi.length === 0 && meta.gironiRanges.length > 1) {
+      const rangeResults = await Promise.all(
+        meta.gironiRanges.map(async (r) => {
+          const url = `${BASE_URL3}/risultati.php?COD_1=${r.cod1}&COD_2=${r.cod2}&IDT=${idt}&ANNO=${anno}&GARA=${encodeURIComponent(
+            garaId
+          )}&COM=${com}`;
+          const html = await FitetClient.fetchHtml(url, false, void 0, forceRefresh).catch(() => "");
+          return parseRisultatiGironi(html, mapping);
+        })
+      );
+      gironi = rangeResults.flat();
+    }
+    for (const girone of gironi) {
+      for (const m of girone.partite) {
+        const converted = toCachedMatch(m, "GIR", seq++);
+        if (converted) allMatches.push(converted);
+      }
+    }
+  }
+  if (meta.turniTabellone.length > 0) {
+    const sortedTurni = [...meta.turniTabellone].sort((a, b) => a.turno - b.turno);
+    const turniResults = await Promise.all(
+      sortedTurni.map(async (t) => {
+        const url = `${BASE_URL3}/risultati_tabellone.php?TAB=${t.tab}&TURNO=${t.turno}&ANNO=${anno}&IDT=${idt}&GARA=${encodeURIComponent(
+          garaId
+        )}&COM=${com}`;
+        const html = await FitetClient.fetchHtml(url, false, void 0, forceRefresh).catch(() => "");
+        return {
+          fase: formatShortPhaseLabel(t.label),
+          matches: parseRisultatiTabellone(html, mapping)
+        };
+      })
+    );
+    for (const tr of turniResults) {
+      for (const m of tr.matches) {
+        const converted = toCachedMatch(m, tr.fase, seq++);
+        if (converted) allMatches.push(converted);
+      }
+    }
+  }
+  const isOldFinished = Boolean(meta.vincitore) && torneoDateMs !== null && Date.now() - torneoDateMs > 3 * 24 * 60 * 60 * 1e3;
+  const payload = {
+    titoloGara: meta.titoloGara || `Gara ${garaId}`,
+    matches: allMatches
+  };
+  cacheService.set(
+    cacheKey,
+    payload,
+    isOldFinished ? GARA_MATCHES_DONE_TTL_MS : GARA_MATCHES_LIVE_TTL_MS
+  );
+  return payload;
+}
+async function getAtletaLiveTorneiPartite(params) {
+  const targetNorm = normalizeRegistrationText(params.nome);
+  if (!targetNorm) {
+    return { matches: [], torneiChecked: 0 };
+  }
+  const targetTokens = tokenSetKey(targetNorm);
+  const targetSocNorm = normalizeRegistrationText(params.societa || "");
+  const registrations = await torneoRegistrationsService.getUpcomingForAthlete(
+    params.nome,
+    params.societa,
+    { includeRecentPlayed: true }
+  );
+  if (registrations.length === 0) {
+    return { matches: [], torneiChecked: 0 };
+  }
+  const tomorrowCutoffMs = Date.now() + 24 * 60 * 60 * 1e3;
+  const eligibleTornei = registrations.filter((reg) => {
+    const dateMs = parseItalianDateMs(reg.data);
+    if (dateMs === null) return true;
+    return dateMs <= tomorrowCutoffMs;
+  });
+  if (eligibleTornei.length === 0) {
+    return { matches: [], torneiChecked: 0 };
+  }
+  const mapping = athleteResolver.getMapping();
+  const resolveOpponentId = (name, existingId) => {
+    if (existingId && /^\d+$/.test(existingId)) return existingId;
+    const clean = (name || "").trim().toUpperCase().replace(/\s+/g, " ");
+    if (!clean) return void 0;
+    if (mapping[clean]) return mapping[clean];
+    const parts = clean.split(" ");
+    if (parts.length === 2) {
+      const swapped = `${parts[1]} ${parts[0]}`;
+      if (mapping[swapped]) return mapping[swapped];
+    }
+    return void 0;
+  };
+  const tasks = [];
+  for (const reg of eligibleTornei) {
+    const dateMs = parseItalianDateMs(reg.data);
+    for (const g of reg.gare) {
+      if (/\bdoppio\b/i.test(g.garaNome || "")) continue;
+      tasks.push({
+        idt: reg.idt,
+        com: reg.com,
+        anno: reg.anno || 41,
+        torneoNome: cleanMojibake(reg.torneoNome || reg.luogo || "Torneo FITeT"),
+        data: reg.data || "",
+        dateMs,
+        garaId: g.garaId,
+        garaNome: cleanMojibake(g.garaNome || `Gara ${g.garaId}`)
+      });
+    }
+  }
+  const collected = [];
+  const seenKeys = /* @__PURE__ */ new Set();
+  let idx = 0;
+  const concurrency = Math.min(3, tasks.length);
+  const worker = async () => {
+    while (idx < tasks.length) {
+      const task = tasks[idx++];
+      try {
+        const garaPayload = await loadGaraAllMatches(
+          task.idt,
+          task.com,
+          task.anno,
+          task.garaId,
+          task.dateMs,
+          params.forceRefresh
+        );
+        for (const m of garaPayload.matches) {
+          const isPlayer1 = params.atletaId && m.atleta1Id === params.atletaId || isSameAthleteName(m.atleta1Norm, m.atleta1Tokens, targetNorm, targetTokens) && (!targetSocNorm || !m.societa1Norm || societiesMatch(m.societa1Norm, targetSocNorm));
+          const isPlayer2 = !isPlayer1 && (params.atletaId && m.atleta2Id === params.atletaId || isSameAthleteName(m.atleta2Norm, m.atleta2Tokens, targetNorm, targetTokens) && (!targetSocNorm || !m.societa2Norm || societiesMatch(m.societa2Norm, targetSocNorm)));
+          if (!isPlayer1 && !isPlayer2) continue;
+          const isVittoria = isPlayer1 ? m.vincitore === 1 : m.vincitore === 2;
+          const mySets = isPlayer1 ? m.set1 : m.set2;
+          const oppSets = isPlayer1 ? m.set2 : m.set1;
+          const avversario = isPlayer1 ? m.atleta2 : m.atleta1;
+          const avversarioId = resolveOpponentId(
+            avversario,
+            isPlayer1 ? m.atleta2Id : m.atleta1Id
+          );
+          const formattedSets = m.sets.map(
+            (s) => isPlayer1 ? `${s.p1}-${s.p2}` : `${s.p2}-${s.p1}`
+          );
+          const dedupKey = `${task.com}_${task.idt}_${task.garaId}_${m.fase}_${normalizeRegistrationText(
+            avversario
+          )}_${mySets}-${oppSets}`;
+          if (seenKeys.has(dedupKey)) continue;
+          seenKeys.add(dedupKey);
+          collected.push({
+            data: task.data,
+            torneo: task.torneoNome,
+            gara: cleanMojibake(garaPayload.titoloGara || task.garaNome),
+            avversario,
+            avversarioId,
+            risultatoSet: `${mySets}-${oppSets}`,
+            sets: formattedSets,
+            fase: m.fase,
+            risultato: isVittoria ? "V" : "S",
+            isVittoria,
+            idt: task.idt,
+            com: task.com,
+            garaId: task.garaId,
+            isFromLiveTorneo: true,
+            _sortTs: task.dateMs ?? 0,
+            _order: m.orderIndex
+          });
+        }
+      } catch (err) {
+        console.warn(
+          `[AtletaTorneiMatches] Errore caricamento gara IDT=${task.idt} COM=${task.com} GARA=${task.garaId}:`,
+          err
+        );
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  collected.sort((a, b) => {
+    if (b._sortTs !== a._sortTs) return b._sortTs - a._sortTs;
+    return b._order - a._order;
+  });
+  const matches = collected.map(({ _sortTs, _order, ...rest }) => rest);
+  return {
+    matches,
+    torneiChecked: eligibleTornei.length
+  };
 }
 
 // server/parsers/refertoParser.ts
@@ -14079,6 +14478,27 @@ app.get("/api/tornei/mie-iscrizioni", async (req, res) => {
   } catch (error) {
     console.warn("[Tornei] Errore lettura mie-iscrizioni:", error?.message || error);
     return res.json({ tornei: [] });
+  }
+});
+app.get("/api/atleta-tornei-partite", async (req, res) => {
+  const nome = (req.query.nome || "").trim();
+  const societa = (req.query.societa || "").trim();
+  const atletaId = (req.query.atletaId || "").trim();
+  const forceRefresh = isForceRefreshRequest(req);
+  if (!nome) {
+    return res.json({ matches: [], torneiChecked: 0 });
+  }
+  try {
+    const result = await getAtletaLiveTorneiPartite({
+      nome,
+      societa: societa || void 0,
+      atletaId: atletaId || void 0,
+      forceRefresh
+    });
+    return res.json(result);
+  } catch (error) {
+    console.warn("[AtletaTorneiMatches] Errore /api/atleta-tornei-partite:", error?.message || error);
+    return res.json({ matches: [], torneiChecked: 0 });
   }
 });
 app.get("/api/tornei/sync-iscrizioni", async (req, res) => {

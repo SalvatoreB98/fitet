@@ -46,6 +46,7 @@ import {
     runTorneiRegistrationsSync,
 } from './services/cronJobs';
 import { torneoRegistrationsService } from './services/torneoRegistrationsService';
+import { getAtletaLiveTorneiPartite } from './services/atletaTorneiMatchesService';
 import {
     notifyObservedChampionshipIfNeeded,
     invalidateSubscribedChampionshipsCache,
@@ -2734,6 +2735,31 @@ app.get('/api/tornei/mie-iscrizioni', async (req, res) => {
     } catch (error: any) {
         console.warn('[Tornei] Errore lettura mie-iscrizioni:', error?.message || error);
         return res.json({ tornei: [] });
+    }
+});
+
+// Recupera le partite disputate dall'atleta nei tornei in programma / recenti non ancora a ranking
+app.get('/api/atleta-tornei-partite', async (req, res) => {
+    const nome = ((req.query.nome as string) || '').trim();
+    const societa = ((req.query.societa as string) || '').trim();
+    const atletaId = ((req.query.atletaId as string) || '').trim();
+    const forceRefresh = isForceRefreshRequest(req);
+
+    if (!nome) {
+        return res.json({ matches: [], torneiChecked: 0 });
+    }
+
+    try {
+        const result = await getAtletaLiveTorneiPartite({
+            nome,
+            societa: societa || undefined,
+            atletaId: atletaId || undefined,
+            forceRefresh,
+        });
+        return res.json(result);
+    } catch (error: any) {
+        console.warn('[AtletaTorneiMatches] Errore /api/atleta-tornei-partite:', error?.message || error);
+        return res.json({ matches: [], torneiChecked: 0 });
     }
 });
 

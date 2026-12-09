@@ -1,8 +1,8 @@
 import './AtletaModal.css';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { DettaglioAtleta, PartitaCampionatoAtleta, AthleteHomonymCandidate } from '../types/fitet';
-import { fetchAtleta, fetchAtletaCampionatoPartite, fetchHeadToHead, type SocietaLookupContext } from '../services/api';
+import { DettaglioAtleta, PartitaCampionatoAtleta, PartitaTorneoLiveAtleta, AthleteHomonymCandidate } from '../types/fitet';
+import { fetchAtleta, fetchAtletaCampionatoPartite, fetchAtletaTorneiPartite, fetchHeadToHead, type SocietaLookupContext } from '../services/api';
 import { RatingChart } from './RatingChart';
 import { HeadToHeadModal } from './HeadToHeadModal';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
@@ -345,8 +345,9 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     setViewsCount(v);
   }, [atleta, notFound, atletaId]);
 
-  // Partite nel campionato attualmente aperto
+  // Partite nel campionato attualmente aperto e nei tornei in programma / recenti
   const [campionatoPartite, setCampionatoPartite] = useState<PartitaCampionatoAtleta[] | null>(null);
+  const [torneiLivePartite, setTorneiLivePartite] = useState<PartitaTorneoLiveAtleta[] | null>(null);
   const [squadraCampionato, setSquadraCampionato] = useState<string | null>(null);
   const [loadingPartite, setLoadingPartite] = useState<boolean>(false);
 
@@ -640,6 +641,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     setNotFoundQuery(undefined);
     setAmbiguousState(null);
     setCampionatoPartite(null);
+    setTorneiLivePartite(null);
     setSquadraCampionato(null);
 
     // Funzione helper per recuperare le partite di campionato prioritizzando i campionati effettivamente giocati dall'atleta
@@ -809,6 +811,21 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
           playedCamIds,
           data.anagrafica?.regione
         );
+
+        // Carica in parallelo le partite disputate nei tornei in programma / recenti non ancora a ranking
+        if (targetName) {
+          fetchAtletaTorneiPartite(targetName, data.anagrafica?.societa, targetId, false)
+            .then((res) => {
+              if (isMounted) {
+                setTorneiLivePartite(Array.isArray(res?.matches) ? res.matches : []);
+              }
+            })
+            .catch(() => {
+              if (isMounted) setTorneiLivePartite([]);
+            });
+        } else {
+          setTorneiLivePartite([]);
+        }
       })
       .catch((err) => {
         if (isMounted) {
@@ -849,7 +866,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     } else if (!loadingPartite) {
       setMatchTab('ranking');
     }
-  }, [campionatoPartite, loadingPartite, atleta?.partiteRanking]);
+  }, [campionatoPartite, torneiLivePartite, loadingPartite, atleta?.partiteRanking]);
 
   // Funzione di aggiornamento forzato (bypassa cache)
   const handleRefresh = async () => {
@@ -876,6 +893,11 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
       if (onResolveAthlete && freshData.id && (freshData.id !== atletaId || !athleteName)) {
         onResolveAthlete(freshData.id, freshData.anagrafica.nome);
       }
+
+      const refreshName = freshData.anagrafica?.nome || targetName || '';
+      const torneiRefreshPromise = refreshName
+        ? fetchAtletaTorneiPartite(refreshName, freshData.anagrafica?.societa, freshData.id || targetId, true).catch(() => null)
+        : Promise.resolve(null);
 
       const actualCamId = freshData?.campionatoAttuale ? String(freshData.campionatoAttuale.camId) : undefined;
       const playedCamIds = (freshData?.campionatiGiocati || []).map((c) => String(c.camId));
@@ -921,6 +943,9 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
           resolvedSquadra = autoRes.squadra || null;
         }
       }
+
+      const torneiRes = await torneiRefreshPromise;
+      setTorneiLivePartite(Array.isArray(torneiRes?.matches) ? torneiRes.matches : []);
 
       if (combinedMatches.length > 0) {
         setCampionatoPartite(combinedMatches);
@@ -1608,11 +1633,12 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                     const posText = pos ? `#${pos.toLocaleString('it-IT')}` : (stato || 'Fuori Quadro');
                     const posSub = hasRecord ? `Record: ${record}` : (dataAgg ? `Al ${dataAgg}` : 'Nazionale');
 
-                    // Aggregazione deduplicata tra partite ranking (#fragment-1/#fragment-3) e partite live del campionato
+                    // Aggregazione deduplicata tra partite ranking (#fragment-1/#fragment-3), partite live del campionato e tornei in programma/recenti
                     const aggregatedStats = aggregateAthleteMatchStats(
                       atleta,
                       campionatoPartite,
-                      campionatoNome || atleta.campionatoAttuale?.nome
+                      campionatoNome || atleta.campionatoAttuale?.nome,
+                      torneiLivePartite
                     );
                     const partiteGiocate = aggregatedStats.partiteGiocate;
                     const partiteVinte = aggregatedStats.partiteVinte;
@@ -1715,10 +1741,11 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                     const aggregatedMatches = aggregateAthleteMatchStats(
                       atleta,
                       campionatoPartite,
-                      campionatoNome || atleta.campionatoAttuale?.nome
+                      campionatoNome || atleta.campionatoAttuale?.nome,
+                      torneiLivePartite
                     );
                     const rankingCampionato = aggregatedMatches.mergedCampionatoMatches;
-                    const rankingTornei = atleta.partiteRanking?.tornei || [];
+                    const rankingTornei = aggregatedMatches.mergedTorneiMatches;
                     const totalRankingCampionato = rankingCampionato.length;
                     const totalRankingTornei = rankingTornei.length;
                     const totalRankingMatches = totalRankingCampionato + totalRankingTornei;
@@ -1771,6 +1798,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                           avversario: m.avversario,
                           avversarioId: m.avversarioId,
                           risultatoSet: m.risultatoSet,
+                          sets: m.sets,
                           fase: m.fase,
                           risultato: m.risultato,
                           isVittoria: m.isVittoria,
@@ -1975,9 +2003,11 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                             });
                           } else if (activeTabResolved === 'ranking' && unifiedRankingMatches.length > 0) {
                             matchesToDisplay = unifiedRankingMatches.map((m, idx) => {
-                              const matchingGirone = campionatoPartite?.find(
-                                (gp) => gp.avversario.toUpperCase().trim() === m.avversario.toUpperCase().trim()
-                              );
+                              const matchingGirone = m.tipo === 'campionato'
+                                ? campionatoPartite?.find(
+                                    (gp) => gp.avversario.toUpperCase().trim() === m.avversario.toUpperCase().trim()
+                                  )
+                                : undefined;
 
                               return {
                                 id: `ranking-${idx}`,

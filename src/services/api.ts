@@ -8,6 +8,7 @@ import {
   AthleteSearchResult,
   AthleteHomonymCandidate,
   AtletaCampionatoPartiteResponse,
+  AtletaTorneiPartiteResponse,
   HeadToHeadData,
   RankingPageResult,
   RankingCategoryKey,
@@ -596,6 +597,36 @@ export async function lookupSocieta(
   if (context?.squadraId) params.set('squadraId', String(context.squadraId));
   if (context?.regione) params.set('regione', String(context.regione));
   return societyLookupRequest(`${API_BASE}/societa/lookup?${params.toString()}`);
+}
+
+export async function fetchAtletaTorneiPartite(
+  nome: string,
+  societa?: string,
+  atletaId?: string,
+  force = false
+): Promise<AtletaTorneiPartiteResponse> {
+  const cleanName = (nome || '').trim();
+  if (!cleanName) {
+    return { matches: [], torneiChecked: 0 };
+  }
+
+  const params = new URLSearchParams({ nome: cleanName });
+  if (societa) params.set('societa', societa);
+  if (atletaId) params.set('atletaId', atletaId);
+  if (force) params.set('force', 'true');
+
+  const url = `${API_BASE}/atleta-tornei-partite?${params.toString()}`;
+  const cacheKey = `tornei_partite_${atletaId || cleanName.toUpperCase()}`;
+
+  return fetchWithVenueFallback<AtletaTorneiPartiteResponse>(
+    url,
+    cacheKey,
+    'atleta',
+    `Partite tornei ${cleanName}`,
+    12000,
+    force,
+    FRESH_TTL_MS.partiteCampionato
+  );
 }
 
 export async function fetchSocietaByTeam(

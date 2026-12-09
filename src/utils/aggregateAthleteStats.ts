@@ -3,12 +3,21 @@ import {
   PartitaCampionatoAtleta,
   PartitaRankingCampionato,
   PartitaRankingTorneo,
+  PartitaTorneoLiveAtleta,
 } from '../types/fitet';
 
 export interface EnrichedRankingCampionatoMatch extends PartitaRankingCampionato {
   giornata?: number;
   sets?: string[];
   isFromLiveGirone?: boolean;
+}
+
+export interface EnrichedRankingTorneoMatch extends PartitaRankingTorneo {
+  sets?: string[];
+  isFromLiveTorneo?: boolean;
+  idt?: number;
+  com?: number;
+  garaId?: string;
 }
 
 export interface AthleteFormBadge {
@@ -36,6 +45,8 @@ export interface AggregatedAthleteStats {
   matchedRankingByGironeIndex: Array<PartitaRankingCampionato | undefined>;
   extraGironeMatches: PartitaCampionatoAtleta[];
   mergedCampionatoMatches: EnrichedRankingCampionatoMatch[];
+  extraTorneiMatches: PartitaTorneoLiveAtleta[];
+  mergedTorneiMatches: EnrichedRankingTorneoMatch[];
   badges: AthleteFormBadge[];
 }
 
@@ -85,13 +96,15 @@ export const parseMatchDateValue = (value?: string): number => {
 export function aggregateAthleteMatchStats(
   atleta: DettaglioAtleta | null | undefined,
   campionatoPartite?: PartitaCampionatoAtleta[] | null,
-  fallbackCampNome?: string | null
+  fallbackCampNome?: string | null,
+  torneiLivePartite?: PartitaTorneoLiveAtleta[] | null
 ): AggregatedAthleteStats {
   const rankingCampionato: PartitaRankingCampionato[] =
     atleta?.partiteRanking?.campionato || [];
   const rankingTornei: PartitaRankingTorneo[] =
     atleta?.partiteRanking?.tornei || [];
   const gironeMatches: PartitaCampionatoAtleta[] = campionatoPartite || [];
+  const liveTorneiMatches: PartitaTorneoLiveAtleta[] = torneiLivePartite || [];
 
   const usedRankingIdx = new Set<number>();
   const matchedRankingByGironeIndex: Array<PartitaRankingCampionato | undefined> = [];
@@ -180,8 +193,91 @@ export function aggregateAthleteMatchStats(
   const campionatoPercentuale =
     campionatoGiocate > 0 ? Math.round((campionatoVinte / campionatoGiocate) * 100) : 0;
 
-  const torneiGiocate = rankingTornei.length;
-  const torneiVinte = rankingTornei.filter((m) => m.isVittoria).length;
+  // Deduplica partite live dei tornei in programma / recenti contro rankingTornei
+  const usedRankingTorneoIdx = new Set<number>();
+  const matchedLiveTorneoByRankingIdx = new Map<number, PartitaTorneoLiveAtleta>();
+  const extraTorneiMatches: PartitaTorneoLiveAtleta[] = [];
+
+  const areTorneoDatesCompatible = (a?: string, b?: string): boolean => {
+    const tsA = parseMatchDateValue(a);
+    const tsB = parseMatchDateValue(b);
+    if (!tsA || !tsB) return true;
+    // I tornei possono svolgersi su 2-3 giorni (sabato/domenica/lunedì)
+    return Math.abs(tsA - tsB) <= 4 * 86400000;
+  };
+
+  for (const lm of liveTorneiMatches) {
+    const targetOpp = normOpp(lm.avversario);
+
+    let matchIdx = rankingTornei.findIndex(
+      (rm, rIdx) =>
+        !usedRankingTorneoIdx.has(rIdx) &&
+        normOpp(rm.avversario) === targetOpp &&
+        rm.isVittoria === lm.isVittoria &&
+        areTorneoDatesCompatible(rm.data, lm.data)
+    );
+
+    if (matchIdx === -1) {
+      matchIdx = rankingTornei.findIndex(
+        (rm, rIdx) =>
+          !usedRankingTorneoIdx.has(rIdx) &&
+          isSameOpponent(rm.avversario, lm.avversario) &&
+          rm.isVittoria === lm.isVittoria &&
+          areTorneoDatesCompatible(rm.data, lm.data)
+      );
+    }
+
+    if (matchIdx === -1) {
+      matchIdx = rankingTornei.findIndex(
+        (rm, rIdx) =>
+          !usedRankingTorneoIdx.has(rIdx) &&
+          normOpp(rm.avversario) === targetOpp &&
+          areTorneoDatesCompatible(rm.data, lm.data)
+      );
+    }
+
+    if (matchIdx !== -1) {
+      usedRankingTorneoIdx.add(matchIdx);
+      matchedLiveTorneoByRankingIdx.set(matchIdx, lm);
+    } else {
+      extraTorneiMatches.push(lm);
+    }
+  }
+
+  const mergedTorneiMatches: EnrichedRankingTorneoMatch[] = [
+    ...rankingTornei.map((rm, rIdx) => {
+      const matchedLive = matchedLiveTorneoByRankingIdx.get(rIdx);
+      return {
+        ...rm,
+        risultatoSet: rm.risultatoSet || matchedLive?.risultatoSet,
+        sets: matchedLive?.sets,
+        avversarioId: rm.avversarioId || matchedLive?.avversarioId,
+        idt: matchedLive?.idt,
+        com: matchedLive?.com,
+        garaId: matchedLive?.garaId,
+      };
+    }),
+    ...extraTorneiMatches.map((lm) => ({
+      data: lm.data,
+      torneo: lm.torneo,
+      gara: lm.gara,
+      avversario: lm.avversario,
+      avversarioId: lm.avversarioId,
+      risultatoSet: lm.risultatoSet,
+      sets: lm.sets,
+      fase: lm.fase,
+      risultato: lm.risultato,
+      isVittoria: lm.isVittoria,
+      stato: 'G',
+      idt: lm.idt,
+      com: lm.com,
+      garaId: lm.garaId,
+      isFromLiveTorneo: true,
+    })),
+  ];
+
+  const torneiGiocate = mergedTorneiMatches.length;
+  const torneiVinte = mergedTorneiMatches.filter((m) => m.isVittoria).length;
   const torneiPerse = torneiGiocate - torneiVinte;
 
   const parsedRankingCount = rankingCampionato.length + rankingTornei.length;
@@ -194,20 +290,22 @@ export function aggregateAthleteMatchStats(
   let partitePerse = campionatoPerse + torneiPerse;
 
   // Se l'iframe #fragment-3 non avesse restituito le partite ma #fragment-1 ha un riepilogo valido,
-  // usa il riepilogo come base e somma solo le nuove partite extra del girone non conteggiate.
+  // usa il riepilogo come base e somma solo le nuove partite extra live (girone + tornei) non conteggiate.
+  const totalExtraCount = extraGironeMatches.length + extraTorneiMatches.length;
+  const totalExtraWins =
+    extraGironeMatches.filter((m) => m.isVittoria).length +
+    extraTorneiMatches.filter((m) => m.isVittoria).length;
+  const totalExtraLosses = totalExtraCount - totalExtraWins;
+
   if (parsedRankingCount === 0 && riepilogoGiocate > partiteGiocate) {
-    const extraWins = extraGironeMatches.filter((m) => m.isVittoria).length;
-    const extraLosses = extraGironeMatches.length - extraWins;
-    partiteGiocate = riepilogoGiocate + extraGironeMatches.length;
-    partiteVinte = riepilogoVinte + extraWins;
-    partitePerse = riepilogoPerse + extraLosses;
+    partiteGiocate = riepilogoGiocate + totalExtraCount;
+    partiteVinte = riepilogoVinte + totalExtraWins;
+    partitePerse = riepilogoPerse + totalExtraLosses;
   } else if (riepilogoGiocate > parsedRankingCount && parsedRankingCount > 0) {
     // Caso raro in cui #fragment-1 include partite non elencate in #fragment-3
-    const extraWins = extraGironeMatches.filter((m) => m.isVittoria).length;
-    const extraLosses = extraGironeMatches.length - extraWins;
-    partiteGiocate = riepilogoGiocate + extraGironeMatches.length;
-    partiteVinte = riepilogoVinte + extraWins;
-    partitePerse = riepilogoPerse + extraLosses;
+    partiteGiocate = riepilogoGiocate + totalExtraCount;
+    partiteVinte = riepilogoVinte + totalExtraWins;
+    partitePerse = riepilogoPerse + totalExtraLosses;
   }
 
   const percentualePositiva =
@@ -253,8 +351,16 @@ export function aggregateAthleteMatchStats(
     seqOrder++;
   }
 
-  for (const m of rankingTornei) {
-    const ts = parseMatchDateValue(m.data) || seqOrder;
+  for (const m of mergedTorneiMatches) {
+    let ts = parseMatchDateValue(m.data);
+    if (ts === 0 && m.isFromLiveTorneo) {
+      const base = maxRankingDateTs > 0 ? maxRankingDateTs : Date.now() - 7 * 86400000;
+      ts = base + 86400000 + seqOrder;
+    } else if (ts === 0) {
+      ts = seqOrder;
+    } else {
+      ts = ts + seqOrder;
+    }
     allMatchesWithScore.push({
       esito: m.isVittoria ? 'V' : 'S',
       data: m.data,
@@ -288,6 +394,8 @@ export function aggregateAthleteMatchStats(
     matchedRankingByGironeIndex,
     extraGironeMatches,
     mergedCampionatoMatches,
+    extraTorneiMatches,
+    mergedTorneiMatches,
     badges,
   };
 }

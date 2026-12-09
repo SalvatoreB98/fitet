@@ -6,6 +6,27 @@ import { parseDettaglioTorneo, parseIscrizioniGara } from '../parsers/torneiPars
 const BASE_URL = 'https://portale.fitet.org/risultati/tornei';
 const TABLE_NAME = 'torneo_registrations';
 const UPSERT_CHUNK_SIZE = 500;
+const RECENT_TOURNAMENT_RETENTION_DAYS = 45;
+
+export function parseItalianDateMs(value?: string): number | null {
+  if (!value) return null;
+  const s = value.trim();
+  const dmy = s.match(/^(\d{1,2})[\/\-\.](\d{1,2})[\/\-\.](\d{2,4})$/);
+  if (dmy) {
+    const day = parseInt(dmy[1], 10);
+    const month = parseInt(dmy[2], 10) - 1;
+    let year = parseInt(dmy[3], 10);
+    if (year < 100) year += 2000;
+    const ms = new Date(year, month, day).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  const ymd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (ymd) {
+    const ms = new Date(parseInt(ymd[1], 10), parseInt(ymd[2], 10) - 1, parseInt(ymd[3], 10)).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
 
 export interface UpcomingGaraRegistration {
   garaId: string;
@@ -75,7 +96,7 @@ function isMissingTableError(error: { code?: string; message?: string } | null):
   );
 }
 
-function societiesMatch(rowSocNorm: string, targetSocNorm: string): boolean {
+export function societiesMatch(rowSocNorm: string, targetSocNorm: string): boolean {
   if (!targetSocNorm || !rowSocNorm) return true;
   if (rowSocNorm === targetSocNorm) return true;
   if (rowSocNorm.includes(targetSocNorm) || targetSocNorm.includes(rowSocNorm)) return true;
@@ -294,17 +315,29 @@ class TorneoRegistrationsService {
 
     const { data, error } = await this.supabase
       .from(TABLE_NAME)
-      .select('torneo_key');
+      .select('torneo_key, data');
 
     if (error || !data) return 0;
 
-    const staleKeys = Array.from(
-      new Set(
-        data
-          .map((r: { torneo_key: string }) => r.torneo_key)
-          .filter((k) => k && !activeKeys.has(k))
-      )
-    );
+    // Mantiene i tornei conclusi di recente (ultimi 45 giorni) finché le loro partite
+    // non vengono assorbite nella classifica mensile FITeT, così AtletaModal può
+    // continuare a leggere gli incontri live del torneo appena disputato.
+    const cutoffMs = Date.now() - RECENT_TOURNAMENT_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+    const keyDates = new Map<string, number | null>();
+    for (const r of data as Array<{ torneo_key: string; data?: string }>) {
+      if (!r.torneo_key) continue;
+      if (!keyDates.has(r.torneo_key)) {
+        keyDates.set(r.torneo_key, parseItalianDateMs(r.data));
+      }
+    }
+
+    const staleKeys = Array.from(keyDates.entries())
+      .filter(([k, dateMs]) => {
+        if (activeKeys.has(k)) return false;
+        if (dateMs !== null && dateMs >= cutoffMs) return false;
+        return true;
+      })
+      .map(([k]) => k);
 
     if (staleKeys.length === 0) return 0;
 
@@ -322,12 +355,18 @@ class TorneoRegistrationsService {
   }
 
   /**
-   * Legge da Supabase i tornei in programma a cui l'atleta risulta iscritto.
+   * Legge da Supabase i tornei a cui l'atleta risulta iscritto.
    * Zero chiamate a FITeT, zero parsing HTML.
+   *
+   * - `includeRecentPlayed = false` (default, per la tab Tornei "In programma"):
+   *   restituisce i tornei futuri o in corso negli ultimi 2 giorni.
+   * - `includeRecentPlayed = true` (per recuperare partite live dei tornei in corso/recenti):
+   *   restituisce tutte le registrazioni presenti in tabella.
    */
   async getUpcomingForAthlete(
     athleteName: string,
-    societa?: string
+    societa?: string,
+    options?: { includeRecentPlayed?: boolean }
   ): Promise<UpcomingTorneoRegistration[]> {
     if (!this.supabase) return [];
 
@@ -366,9 +405,21 @@ class TorneoRegistrationsService {
     }>;
 
     const socNorm = normalizeRegistrationText(societa || '');
-    const filtered = socNorm
-      ? rows.filter((r) => societiesMatch(r.societa_norm || '', socNorm))
-      : rows;
+    const includeRecentPlayed = options?.includeRecentPlayed === true;
+    const recentUpcomingCutoffMs = Date.now() - 3 * 24 * 60 * 60 * 1000;
+
+    const filtered = rows.filter((r) => {
+      if (socNorm && !societiesMatch(r.societa_norm || '', socNorm)) {
+        return false;
+      }
+      if (!includeRecentPlayed) {
+        const dateMs = parseItalianDateMs(r.data);
+        if (dateMs !== null && dateMs < recentUpcomingCutoffMs) {
+          return false;
+        }
+      }
+      return true;
+    });
 
     const grouped = new Map<string, UpcomingTorneoRegistration>();
     for (const row of filtered) {

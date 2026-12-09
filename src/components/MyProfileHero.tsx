@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
-import { fetchAtleta, fetchAtletaCampionatoPartite } from '../services/api';
+import { fetchAtleta, fetchAtletaCampionatoPartite, fetchAtletaTorneiPartite } from '../services/api';
 import {
   buildMyProfileSnapshot,
   clearMyPlayer,
@@ -227,6 +227,11 @@ export const MyProfileHero: React.FC<MyProfileHeroProps> = ({
           ])
         ).filter(Boolean);
 
+        const athleteFullName = data.anagrafica?.nome || initialProfile.snapshot?.name || '';
+        const liveTorneiPromise = athleteFullName
+          ? fetchAtletaTorneiPartite(athleteFullName, data.anagrafica?.societa, data.id || playerId).catch(() => null)
+          : Promise.resolve(null);
+
         let matches: PartitaCampionatoAtleta[] = [];
         if (knownCamIds.length > 0) {
           try {
@@ -236,7 +241,7 @@ export const MyProfileHero: React.FC<MyProfileHeroProps> = ({
                   data.id || playerId,
                   cId,
                   undefined,
-                  data.anagrafica?.nome || initialProfile.snapshot?.name || ''
+                  athleteFullName
                 ).catch(() => null)
               )
             );
@@ -249,10 +254,13 @@ export const MyProfileHero: React.FC<MyProfileHeroProps> = ({
             // Nessun dato live disponibile: la forma ricade sul ranking.
           }
         }
+        const liveTorneiRes = await liveTorneiPromise;
+        const liveTornei = Array.isArray(liveTorneiRes?.matches) ? liveTorneiRes.matches : [];
+        if (!active) return;
         setCampionatoPartite(matches);
 
         // Aggiorna badges prendendo le ultime 5 di tutte le partite tramite aggregateAthleteMatchStats
-        const aggregated = aggregateAthleteMatchStats(data, matches, data.campionatoAttuale?.nome);
+        const aggregated = aggregateAthleteMatchStats(data, matches, data.campionatoAttuale?.nome, liveTornei);
         setRecentForm(aggregated.badges);
 
         const updatedSnapshot: MyProfileSnapshot = {
