@@ -39,12 +39,15 @@ import {
   setMyPlayer,
 } from '../utils/myProfile';
 import { getVenueCache } from '../utils/venueCache';
-import { fetchAtleta, searchAtleti } from '../services/api';
+import { fetchAtleta, fetchAtletaTorneiPartite, searchAtleti } from '../services/api';
 import {
+  AtletaTorneiPartiteResponse,
   DettaglioAtleta,
   PartitaRankingTorneo,
+  PartitaTorneoLiveAtleta,
   AthleteSearchResult,
 } from '../types/fitet';
+import { aggregateAthleteMatchStats, EnrichedRankingTorneoMatch } from '../utils/aggregateAthleteStats';
 import {
   getCanonicalRegionName,
   getTorneoHostRegion,
@@ -202,6 +205,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   const [myPlayerId, setMyPlayerId] = useState<string | null>(() => getMyPlayerId());
   const [myPlayerName, setMyPlayerName] = useState<string>(() => getMyPlayerName() || '');
   const [myAthleteDetail, setMyAthleteDetail] = useState<DettaglioAtleta | null>(null);
+  const [myTorneiLivePartite, setMyTorneiLivePartite] = useState<PartitaTorneoLiveAtleta[]>([]);
   const [myUpcomingRegistrations, setMyUpcomingRegistrations] = useState<UpcomingTorneoRegistration[]>([]);
   const [myTorneiLoading, setMyTorneiLoading] = useState<boolean>(false);
   const [myTorneiError, setMyTorneiError] = useState<string | null>(null);
@@ -253,6 +257,13 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       ? getVenueCache<DettaglioAtleta>(`atleta_${playerId}`)
       : null;
 
+    const cachedLivePartite = getVenueCache<AtletaTorneiPartiteResponse>(
+      `tornei_partite_${isNumericId ? playerId : initialName.toUpperCase()}`
+    );
+    if (cachedLivePartite?.data?.matches) {
+      setMyTorneiLivePartite(cachedLivePartite.data.matches);
+    }
+
     if (cachedAthlete?.data) {
       setMyAthleteDetail(cachedAthlete.data);
       setMyTorneiLoading(false);
@@ -263,6 +274,11 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     if (initialName) {
       fetchMyTorneiRegistrations(initialName, snap?.squadra)
         .then((regs) => setMyUpcomingRegistrations(regs))
+        .catch(() => {});
+      fetchAtletaTorneiPartite(initialName, snap?.squadra, playerId, false)
+        .then((res) => {
+          if (Array.isArray(res?.matches)) setMyTorneiLivePartite(res.matches);
+        })
         .catch(() => {});
     }
 
@@ -277,8 +293,14 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
         fetchMyTorneiRegistrations(resolvedName, detail.anagrafica?.societa)
           .then((regs) => setMyUpcomingRegistrations(regs))
           .catch(() => {});
+        fetchAtletaTorneiPartite(resolvedName, detail.anagrafica?.societa, playerId, false)
+          .then((res) => {
+            if (Array.isArray(res?.matches)) setMyTorneiLivePartite(res.matches);
+          })
+          .catch(() => {});
       } else if (!resolvedName) {
         setMyUpcomingRegistrations([]);
+        setMyTorneiLivePartite([]);
       }
     } catch (err: any) {
       if (!cachedAthlete?.data) {
@@ -472,6 +494,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     if (!isActive) return;
     if (!myPlayerId) {
       setMyAthleteDetail(null);
+      setMyTorneiLivePartite([]);
       setMyUpcomingRegistrations([]);
       setMyTorneiLoading(false);
       return;
@@ -768,7 +791,10 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   }, [searchFilteredSections, statusFilter]);
 
   const myTornei: MyTorneoGroupItem[] = useMemo(() => {
-    const torneiList = myAthleteDetail?.partiteRanking?.tornei || [];
+    const torneiList: EnrichedRankingTorneoMatch[] =
+      myAthleteDetail || myTorneiLivePartite.length > 0
+        ? aggregateAthleteMatchStats(myAthleteDetail, null, null, myTorneiLivePartite).mergedTorneiMatches
+        : [];
     if (torneiList.length === 0 && myUpcomingRegistrations.length === 0) return [];
 
     // allKnownTornei is available from component scope
@@ -778,7 +804,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       {
         torneoName: string;
         data: string;
-        partite: PartitaRankingTorneo[];
+        partite: EnrichedRankingTorneoMatch[];
       }
     >();
 
@@ -811,20 +837,41 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       }
 
       const normTorneoName = group.torneoName.toLowerCase();
-      let matchedTorneo = allKnownTornei.find((t) => {
-        if (t.data && group.data && t.data === group.data) {
-          const l = t.luogo.toLowerCase();
-          if (l && normTorneoName.includes(l)) return true;
-          if (t.categoriaLabel && normTorneoName.includes(t.categoriaLabel.toLowerCase())) return true;
-        }
-        return false;
-      });
+      const liveMatchWithIds = partite.find((p) => p.idt && p.com);
+      let matchedTorneo = liveMatchWithIds
+        ? allKnownTornei.find((t) => t.idt === liveMatchWithIds.idt && t.com === liveMatchWithIds.com)
+        : undefined;
+
+      if (!matchedTorneo) {
+        matchedTorneo = allKnownTornei.find((t) => {
+          if (t.data && group.data && t.data === group.data) {
+            const l = t.luogo.toLowerCase();
+            if (l && normTorneoName.includes(l)) return true;
+            if (t.categoriaLabel && normTorneoName.includes(t.categoriaLabel.toLowerCase())) return true;
+          }
+          return false;
+        });
+      }
 
       if (!matchedTorneo) {
         matchedTorneo = allKnownTornei.find((t) => {
           const l = t.luogo.toLowerCase();
           return l && l.length > 3 && normTorneoName.includes(l);
         });
+      }
+
+      if (!matchedTorneo && liveMatchWithIds?.idt && liveMatchWithIds?.com) {
+        matchedTorneo = {
+          idt: liveMatchWithIds.idt,
+          com: liveMatchWithIds.com,
+          anno: 41,
+          tipo: 0,
+          data: group.data,
+          luogo: group.torneoName,
+          regione: 'Nazionale',
+          status: 'disputato',
+          href: `https://portale.fitet.org/risultati/tornei/visualizza_risultati.php?IDT=${liveMatchWithIds.idt}&ANNO=41&COM=${liveMatchWithIds.com}`,
+        };
       }
 
       let luogo = '';
@@ -959,7 +1006,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     });
 
     return [...upcomingItems, ...playedTornei];
-  }, [myAthleteDetail, myUpcomingRegistrations, allKnownTornei, data]);
+  }, [myAthleteDetail, myTorneiLivePartite, myUpcomingRegistrations, allKnownTornei, data]);
 
   const myDistinctRegions = useMemo(() => {
     const set = new Set<string>();
