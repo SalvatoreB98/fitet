@@ -1602,6 +1602,52 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                         </span>
                       )}
                     </div>
+
+                    {/* Campionati giocati */}
+                    {(() => {
+                      const playedChamps =
+                        atleta.campionatiGiocati && atleta.campionatiGiocati.length > 0
+                          ? atleta.campionatiGiocati
+                          : atleta.campionatoAttuale
+                            ? [atleta.campionatoAttuale]
+                            : campionatoNome
+                              ? [{ camId: camId && /^\d+$/.test(camId) ? Number(camId) : 0, nome: campionatoNome }]
+                              : [];
+                      if (playedChamps.length === 0) return null;
+                      return (
+                        <div className="athlete-spotlight-championships">
+                          {playedChamps.map((champ) => {
+                            const label = champ.regione && !champ.nome.toLowerCase().includes(champ.regione.toLowerCase())
+                              ? `${champ.nome} (${champ.regione})`
+                              : champ.nome;
+                            const canNavigate = Boolean(champ.camId && champ.camId > 0 && onNavigateToGiornata);
+                            return canNavigate ? (
+                              <button
+                                key={`${champ.camId}-${champ.nome}`}
+                                type="button"
+                                className="athlete-spotlight-pill is-championship is-clickable"
+                                onClick={() => {
+                                  onNavigateToGiornata!(champ.camId, undefined, 'classifica');
+                                }}
+                                title={`Apri classifica ${champ.nome}`}
+                              >
+                                <i className="bi bi-trophy-fill" aria-hidden="true"></i>
+                                <span>{label}</span>
+                              </button>
+                            ) : (
+                              <span
+                                key={`${champ.camId}-${champ.nome}`}
+                                className="athlete-spotlight-pill is-championship"
+                                title={label}
+                              >
+                                <i className="bi bi-trophy-fill" aria-hidden="true"></i>
+                                <span>{label}</span>
+                              </span>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Overview Stats (Broadcast Sports Card Style) */}

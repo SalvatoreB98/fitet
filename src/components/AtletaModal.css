@@ -2520,6 +2520,45 @@
   color: #b45309;
 }
 
+.athlete-spotlight-championships {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: clamp(8px, 2vw, 10px);
+}
+
+.athlete-spotlight-pill.is-championship {
+  gap: 6px;
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.32);
+  color: #7dd3fc;
+  font-weight: 600;
+}
+
+.athlete-spotlight-pill.is-championship.is-clickable {
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+}
+
+.athlete-spotlight-pill.is-championship.is-clickable:hover {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(56, 189, 248, 0.5);
+  transform: translateY(-1px);
+}
+
+[data-theme="light"] .athlete-spotlight-pill.is-championship {
+  background: #e0f2fe;
+  border-color: #bae6fd;
+  color: #0369a1;
+}
+
+[data-theme="light"] .athlete-spotlight-pill.is-championship.is-clickable:hover {
+  background: #bae6fd;
+  border-color: #7dd3fc;
+}
+
 .athlete-spotlight-born-prefix {
   display: none;
 }
@@ -2824,6 +2863,11 @@
   .athlete-spotlight-meta-row {
     justify-content: flex-start;
     gap: 10px;
+  }
+
+  .athlete-spotlight-championships {
+    justify-content: flex-start;
+    gap: 8px;
   }
 
   .athlete-spotlight-born-prefix {

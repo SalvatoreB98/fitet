@@ -38,6 +38,7 @@ import {
   subscribeToMyProfile,
   setMyPlayer,
 } from '../utils/myProfile';
+import { getVenueCache } from '../utils/venueCache';
 import { fetchAtleta, searchAtleti } from '../services/api';
 import {
   DettaglioAtleta,
@@ -162,7 +163,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   const torneiRootRef = useRef<HTMLDivElement | null>(null);
 
   const [data, setData] = useState<TorneiResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(false);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -244,35 +245,49 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   }, []);
 
   const loadMyAthlete = useCallback(async (playerId: string) => {
-    setMyTorneiLoading(true);
     setMyTorneiError(null);
     const snap = getMyProfileSnapshot();
-    const snapName = (snap?.name || myPlayerName || '').trim();
-    if (snapName) {
-      fetchMyTorneiRegistrations(snapName, snap?.squadra)
-        .then((regs) => setMyUpcomingRegistrations(regs))
-        .catch(() => setMyUpcomingRegistrations([]));
+    const initialName = (snap?.name || getMyPlayerName() || '').trim();
+    const isNumericId = /^\d+$/.test(playerId.trim());
+    const cachedAthlete = isNumericId
+      ? getVenueCache<DettaglioAtleta>(`atleta_${playerId}`)
+      : null;
+
+    if (cachedAthlete?.data) {
+      setMyAthleteDetail(cachedAthlete.data);
+      setMyTorneiLoading(false);
+    } else {
+      setMyTorneiLoading(true);
     }
+
+    if (initialName) {
+      fetchMyTorneiRegistrations(initialName, snap?.squadra)
+        .then((regs) => setMyUpcomingRegistrations(regs))
+        .catch(() => {});
+    }
+
     try {
       const detail = await fetchAtleta(playerId);
       setMyAthleteDetail(detail);
-      const resolvedName = detail.anagrafica?.nome || myPlayerName;
+      const resolvedName = detail.anagrafica?.nome || initialName;
       if (detail.anagrafica?.nome) {
         setMyPlayerName(detail.anagrafica.nome);
       }
-      if (resolvedName && (!snapName || resolvedName !== snapName)) {
+      if (resolvedName && (!initialName || resolvedName !== initialName)) {
         fetchMyTorneiRegistrations(resolvedName, detail.anagrafica?.societa)
           .then((regs) => setMyUpcomingRegistrations(regs))
-          .catch(() => setMyUpcomingRegistrations([]));
+          .catch(() => {});
       } else if (!resolvedName) {
         setMyUpcomingRegistrations([]);
       }
     } catch (err: any) {
-      setMyTorneiError(err?.message || 'Impossibile caricare i tornei del giocatore');
+      if (!cachedAthlete?.data) {
+        setMyTorneiError(err?.message || 'Impossibile caricare i tornei del giocatore');
+      }
     } finally {
       setMyTorneiLoading(false);
     }
-  }, [myPlayerName]);
+  }, []);
 
   const allKnownTornei: TorneoItem[] = useMemo(() => {
     if (!data?.sections) return [];
@@ -525,15 +540,26 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
     targetReg = regFilterId,
     force = false
   ) => {
-    if (force) setRefreshing(true);
-    else setLoading(true);
+    const cacheKey = `tornei_${targetCat}_c${targetComit}_r${targetReg}`;
+    const cached = !force ? getVenueCache<TorneiResponse>(cacheKey) : null;
+    if (cached?.data) {
+      setData(cached.data);
+      setLoading(false);
+      setRefreshing(true);
+    } else if (force) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     setError(null);
 
     try {
       const res = await fetchTornei(targetCat, targetComit, targetReg, force);
       setData(res);
     } catch (err: any) {
-      setError(err.message || 'Errore durante il caricamento dei tornei FITeT.');
+      if (!cached?.data) {
+        setError(err.message || 'Errore durante il caricamento dei tornei FITeT.');
+      }
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -2884,16 +2910,7 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
   // PORTAL - Mappa / Risultati / Programma / I Miei Tornei
   // ---------------------------------------------------------------------------
   const renderMyTorneiView = () => {
-    if (myTorneiLoading) {
-      return (
-        <div className="tornei-loading-state">
-          <div className="spinner-border text-primary" role="status"></div>
-          <p>Caricamento dei tuoi tornei FITeT...</p>
-        </div>
-      );
-    }
-
-    if (myTorneiError) {
+    if (myTorneiError && myTornei.length === 0 && !myTorneiLoading) {
       return (
         <div className="tornei-empty-card">
           <i className="bi bi-exclamation-triangle tornei-empty-icon"></i>
@@ -3054,6 +3071,12 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
               })()}
             </span>
             <div className="miei-summary-pills">
+              {myTorneiLoading && (
+                <span className="miei-summary-pill">
+                  <span className="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>
+                  Aggiornamento...
+                </span>
+              )}
               <span className="miei-summary-pill">
                 <i className="bi bi-geo-alt"></i>
                 {myDistinctRegions.length} {myDistinctRegions.length === 1 ? 'regione' : 'regioni'}
@@ -3110,7 +3133,12 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
             </div>
           )}
 
-          {visibleMyTornei.length === 0 ? (
+          {myTorneiLoading && visibleMyTornei.length === 0 ? (
+            <div className="tornei-loading-state">
+              <div className="spinner-border text-primary" role="status"></div>
+              <p>Caricamento dei tuoi tornei FITeT...</p>
+            </div>
+          ) : visibleMyTornei.length === 0 ? (
             <div className="tornei-empty-card">
               <i className="bi bi-trophy tornei-empty-icon"></i>
               <h3>Nessun torneo trovato</h3>
@@ -3366,12 +3394,12 @@ export const TorneiTab: React.FC<TorneiTabProps> = ({
       )}
 
       <div className={`tornei-view-container ${torneiSlide}`}>
-        {loading && !refreshing ? (
+        {portalView === 'miei' ? (
+          renderMyTorneiView()
+        ) : loading && !refreshing ? (
           loadingState
         ) : error ? (
           errorState
-        ) : portalView === 'miei' && myPlayerId ? (
-          renderMyTorneiView()
         ) : portalView === 'mappa' ? (
           torneiByRegion.length === 0 ? (
             emptyAll
