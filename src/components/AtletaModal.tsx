@@ -1588,8 +1588,11 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                       {atleta.anagrafica.dataNascita && (
                         <span className="athlete-spotlight-meta-item">
                           <i className="bi bi-calendar3 me-1"></i>
-                          <span className="athlete-spotlight-born-prefix">Nato/a nel&nbsp;</span>
-                          {atleta.anagrafica.dataNascita.trim().match(/\b(\d{4})\b/)?.[1] || atleta.anagrafica.dataNascita.trim()}
+                          <span className="athlete-spotlight-born-prefix">Nato/a il&nbsp;</span>
+                          {(() => {
+                            const year = atleta.anagrafica.dataNascita.trim().match(/\b(\d{4})\b/)?.[1];
+                            return year ? `__/__/${year}` : atleta.anagrafica.dataNascita.trim();
+                          })()}
                         </span>
                       )}
                       {atleta.anagrafica.dataNascita && viewsCount > 0 && (
