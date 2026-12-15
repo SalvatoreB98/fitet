@@ -20,7 +20,7 @@ import type {
 
 const BASE_URL = 'https://portale.fitet.org/risultati/tornei';
 const GARA_MATCHES_LIVE_TTL_MS = 15 * 60 * 1000; // 15 minuti per tornei in corso / appena conclusi
-const GARA_MATCHES_DONE_TTL_MS = 2 * 60 * 60 * 1000; // 2 ore per tornei conclusi con vincitore (> 3 giorni)
+const GARA_MATCHES_DONE_TTL_MS = 24 * 60 * 60 * 1000; // 24 ore per tornei conclusi (> 7 giorni)
 
 interface CachedGaraMatch {
   atleta1: string;
@@ -166,7 +166,7 @@ async function loadGaraAllMatches(
 
   if (meta.gironiRanges.length === 0 && meta.turniTabellone.length === 0) {
     const emptyPayload: CachedGaraPayload = {
-      titoloGara: meta.titoloGara || `Gara ${garaId}`,
+      titoloGara: meta.titoloGara || '',
       matches: [],
     };
     cacheService.set(cacheKey, emptyPayload, GARA_MATCHES_LIVE_TTL_MS);
@@ -236,12 +236,13 @@ async function loadGaraAllMatches(
   }
 
   const isOldFinished =
-    Boolean(meta.vincitore) &&
+    allMatches.length > 0 &&
     torneoDateMs !== null &&
-    Date.now() - torneoDateMs > 3 * 24 * 60 * 60 * 1000;
+    (Date.now() - torneoDateMs > 7 * 24 * 60 * 60 * 1000 ||
+      (Boolean(meta.vincitore) && Date.now() - torneoDateMs > 3 * 24 * 60 * 60 * 1000));
 
   const payload: CachedGaraPayload = {
-    titoloGara: meta.titoloGara || `Gara ${garaId}`,
+    titoloGara: meta.titoloGara || '',
     matches: allMatches,
   };
 
@@ -340,9 +341,9 @@ export async function getAtletaLiveTorneiPartite(params: {
   const collected: Array<PartitaTorneoLiveAtleta & { _sortTs: number; _order: number }> = [];
   const seenKeys = new Set<string>();
 
-  // Esegui le gare con concorrenza limitata (max 3) per non sovraccaricare FITeT
+  // Esegui le gare con concorrenza limitata (max 4) per non sovraccaricare FITeT
   let idx = 0;
-  const concurrency = Math.min(3, tasks.length);
+  const concurrency = Math.min(4, tasks.length);
   const worker = async () => {
     while (idx < tasks.length) {
       const task = tasks[idx++];
@@ -391,7 +392,7 @@ export async function getAtletaLiveTorneiPartite(params: {
           collected.push({
             data: task.data,
             torneo: task.torneoNome,
-            gara: cleanMojibake(garaPayload.titoloGara || task.garaNome),
+            gara: cleanMojibake(garaPayload.titoloGara || task.garaNome || `Gara ${task.garaId}`),
             avversario,
             avversarioId,
             risultatoSet: `${mySets}-${oppSets}`,

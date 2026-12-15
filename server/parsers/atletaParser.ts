@@ -127,12 +127,12 @@ export function parsePartiteRanking(html: string, atletaId: string): PartiteRank
       return m ? parseItalianNumber(m[1]) : undefined;
     };
     result.dettaglioPunti = {
-      puntiIniziali: parseSubVal(/iniziali\s*(?:<b>)?\s*([\d\.,]+)/i),
-      campionato: parseSubVal(/campionato\s*(?:<b>)?\s*([\d\.,]+)/i),
-      tornei: parseSubVal(/tornei\s*(?:<b>)?\s*([\d\.,]+)/i),
-      vittorieTornei: parseSubVal(/vittorie\s*tornei\s*(?:<b>)?\s*([\d\.,]+)/i),
-      protezione: parseSubVal(/protezione\s*(?:<b>)?\s*([\d\.,]+)/i),
-      finali: parseSubVal(/finali\s*(?:<b>)?\s*([\d\.,]+)/i),
+      puntiIniziali: parseSubVal(/iniziali\s*(?:<b>)?\s*([+-]?\d+(?:[.,]\d+)*)/i),
+      campionato: parseSubVal(/campionato\s*(?:<b>)?\s*([+-]?\d+(?:[.,]\d+)*)/i),
+      tornei: parseSubVal(/tornei\s*(?:<b>)?\s*([+-]?\d+(?:[.,]\d+)*)/i),
+      vittorieTornei: parseSubVal(/vittorie\s*tornei\s*(?:<b>)?\s*([+-]?\d+(?:[.,]\d+)*)/i),
+      protezione: parseSubVal(/protezione\s*(?:<b>)?\s*([+-]?\d+(?:[.,]\d+)*)/i),
+      finali: parseSubVal(/finali\s*(?:<b>)?\s*([+-]?\d+(?:[.,]\d+)*)/i),
     };
     console.log('[parsePartiteRanking] Dettaglio punti parsato:', result.dettaglioPunti);
   }

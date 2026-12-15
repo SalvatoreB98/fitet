@@ -209,17 +209,37 @@ export function aggregateAthleteMatchStats(
     return Math.abs(tsA - tsB) <= 4 * 86400000;
   };
 
+  const isSameTorneoPhaseGroup = (a?: string, b?: string): boolean => {
+    const isGirA = /^GIR/i.test((a || '').trim());
+    const isGirB = /^GIR/i.test((b || '').trim());
+    return isGirA === isGirB;
+  };
+
   for (const lm of liveTorneiMatches) {
     const targetOpp = normOpp(lm.avversario);
 
+    // 1. Match esatto su avversario + stesso esito + stessa macro-fase (GIR vs TAB) + data compatibile
     let matchIdx = rankingTornei.findIndex(
       (rm, rIdx) =>
         !usedRankingTorneoIdx.has(rIdx) &&
         normOpp(rm.avversario) === targetOpp &&
         rm.isVittoria === lm.isVittoria &&
+        isSameTorneoPhaseGroup(rm.fase, lm.fase) &&
         areTorneoDatesCompatible(rm.data, lm.data)
     );
 
+    // 2. Match esatto su avversario + stesso esito + data compatibile (qualsiasi fase)
+    if (matchIdx === -1) {
+      matchIdx = rankingTornei.findIndex(
+        (rm, rIdx) =>
+          !usedRankingTorneoIdx.has(rIdx) &&
+          normOpp(rm.avversario) === targetOpp &&
+          rm.isVittoria === lm.isVittoria &&
+          areTorneoDatesCompatible(rm.data, lm.data)
+      );
+    }
+
+    // 3. Match parziale su avversario + stesso esito + data compatibile
     if (matchIdx === -1) {
       matchIdx = rankingTornei.findIndex(
         (rm, rIdx) =>
@@ -230,6 +250,7 @@ export function aggregateAthleteMatchStats(
       );
     }
 
+    // 4. Fallback: match esatto su avversario + data compatibile
     if (matchIdx === -1) {
       matchIdx = rankingTornei.findIndex(
         (rm, rIdx) =>
@@ -303,10 +324,37 @@ export function aggregateAthleteMatchStats(
     extraTorneiMatches.filter((m) => m.isVittoria).length;
   const totalExtraLosses = totalExtraCount - totalExtraWins;
 
-  if (parsedRankingCount === 0 && riepilogoGiocate > partiteGiocate) {
-    partiteGiocate = riepilogoGiocate + totalExtraCount;
-    partiteVinte = riepilogoVinte + totalExtraWins;
-    partitePerse = riepilogoPerse + totalExtraLosses;
+  if (parsedRankingCount === 0 && riepilogoGiocate > 0) {
+    // Per atleti Fuori Quadro / Non classificati (#fragment-3 vuoto ma #fragment-1 valorizzato
+    // fino alla data dell'ultima classifica pubblicata), evita di sommare due volte le partite
+    // live (girone o tornei) disputate ENTRO la data dell'ultima classifica.
+    const latestRankingSnapshotTs = (atleta?.storicoClassifica || []).reduce((maxTs, snap) => {
+      const ts = parseMatchDateValue(snap.data);
+      return ts > maxTs ? ts : maxTs;
+    }, 0);
+
+    const isPostRankingMatch = (dateStr?: string): boolean => {
+      if (latestRankingSnapshotTs <= 0) return true;
+      const ts = parseMatchDateValue(dateStr);
+      // Senza data esplicita (es. Gx) non assumiamo sia post-ranking per evitare doppi conteggi
+      if (ts === 0) return false;
+      return ts > latestRankingSnapshotTs;
+    };
+
+    const postRankingGirone = extraGironeMatches.filter((m) => isPostRankingMatch(m.data));
+    const postRankingTornei = extraTorneiMatches.filter((m) => isPostRankingMatch(m.data));
+    const postExtraCount = postRankingGirone.length + postRankingTornei.length;
+    const postExtraWins =
+      postRankingGirone.filter((m) => m.isVittoria).length +
+      postRankingTornei.filter((m) => m.isVittoria).length;
+    const postExtraLosses = postExtraCount - postExtraWins;
+
+    const estimatedTotal = riepilogoGiocate + postExtraCount;
+    if (estimatedTotal > partiteGiocate) {
+      partiteGiocate = estimatedTotal;
+      partiteVinte = riepilogoVinte + postExtraWins;
+      partitePerse = riepilogoPerse + postExtraLosses;
+    }
   } else if (riepilogoGiocate > parsedRankingCount && parsedRankingCount > 0) {
     // Caso raro in cui #fragment-1 include partite non elencate in #fragment-3
     partiteGiocate = riepilogoGiocate + totalExtraCount;
