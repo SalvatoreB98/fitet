@@ -351,8 +351,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
   const [squadraCampionato, setSquadraCampionato] = useState<string | null>(null);
   const [loadingPartite, setLoadingPartite] = useState<boolean>(false);
 
-  // Tab per la selezione del tipo di partite: girone corrente vs tutte le partite ufficiali ranking FITeT
-  const [matchTab, setMatchTab] = useState<'girone' | 'ranking'>('girone');
+  // Filtro per il tipo di partite (di default tutte: campionato + tornei)
   const [rankingFilter, setRankingFilter] = useState<'tutti' | 'campionato' | 'tornei'>('tutti');
   const [viewMode, setViewMode] = useState<'slider' | 'list'>('slider');
   const [analyticsTab, setAnalyticsTab] = useState<'chart' | 'table'>('chart');
@@ -499,7 +498,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
       setCanScrollLeft(false);
       setCanScrollRight(sliderRef.current.scrollWidth > sliderRef.current.clientWidth + 10);
     }
-  }, [matchTab, rankingFilter, campionatoPartite, torneiLivePartite, viewMode]);
+  }, [rankingFilter, campionatoPartite, torneiLivePartite, viewMode]);
 
   useEffect(() => {
     if (!isTopModal || isPreview) return;
@@ -643,6 +642,7 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     setCampionatoPartite(null);
     setTorneiLivePartite(null);
     setSquadraCampionato(null);
+    setRankingFilter('tutti');
 
     // Funzione helper per recuperare le partite di campionato prioritizzando i campionati effettivamente giocati dall'atleta
     const loadMatchesForAthlete = async (
@@ -728,10 +728,8 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
           if (combinedMatches.length > 0) {
             setCampionatoPartite(combinedMatches);
             setSquadraCampionato(resolvedSquadra);
-            setMatchTab('girone');
           } else {
             setCampionatoPartite([]);
-            setMatchTab('ranking');
           }
           setLoadingPartite(false);
         }
@@ -739,7 +737,6 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
         if (isMounted) {
           setCampionatoPartite([]);
           setLoadingPartite(false);
-          setMatchTab('ranking');
         }
       }
     };
@@ -857,17 +854,6 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
     };
   }, [activeAtletaId, camId, athleteName]);
 
-  // Sincronizzazione automatica del tab delle partite tra Girone Corrente e Tutte le Partite Ranking
-  useEffect(() => {
-    const hasGirone = Boolean(campionatoPartite && campionatoPartite.length > 0);
-
-    if (hasGirone) {
-      setMatchTab('girone');
-    } else if (!loadingPartite) {
-      setMatchTab('ranking');
-    }
-  }, [campionatoPartite, torneiLivePartite, loadingPartite, atleta?.partiteRanking]);
-
   // Funzione di aggiornamento forzato (bypassa cache)
   const handleRefresh = async () => {
     if (refreshing) return;
@@ -950,10 +936,8 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
       if (combinedMatches.length > 0) {
         setCampionatoPartite(combinedMatches);
         setSquadraCampionato(resolvedSquadra || freshData?.campionatoAttuale?.squadra || null);
-        setMatchTab('girone');
       } else {
         setCampionatoPartite([]);
-        setMatchTab('ranking');
       }
     } catch (err: any) {
       if (err?.ambiguous || err?.status === 409) {
@@ -1785,7 +1769,6 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                     const totalRankingCampionato = rankingCampionato.length;
                     const totalRankingTornei = rankingTornei.length;
                     const totalRankingMatches = totalRankingCampionato + totalRankingTornei;
-                    const hasGironeMatches = Boolean(campionatoPartite && campionatoPartite.length > 0);
 
                     // Build unified ranking matches array (deduplicated campionato + tornei),
                     // sorted in reverse chronological order: most recent first (leftmost / top).
@@ -1855,19 +1838,8 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                       return parseMatchDateValue(b.data) - parseMatchDateValue(a.data);
                     });
 
-                    const activeTabResolved: 'girone' | 'ranking' =
-                      hasGironeMatches
-                        ? (matchTab === 'ranking' && totalRankingMatches > 0 ? 'ranking' : 'girone')
-                        : camId && loadingPartite
-                          ? matchTab
-                          : totalRankingMatches > 0
-                            ? 'ranking'
-                            : camId
-                              ? 'girone'
-                              : 'ranking';
-
-                    // Nessuna partita disponibile (né girone né ranking): mostra blocco informativo con tasto di ricarica
-                    if (!hasGironeMatches && totalRankingMatches === 0 && !loadingPartite) {
+                    // Nessuna partita disponibile: mostra blocco informativo con tasto di ricarica
+                    if (totalRankingMatches === 0 && !loadingPartite) {
                       return (
                         <div className="modal-campionato-partite-section" style={{ marginTop: '20px', marginBottom: '20px' }}>
                           <div className="modal-empty-notice" style={{ padding: '20px', textAlign: 'center' }}>
@@ -1892,43 +1864,17 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
 
                     return (
                       <div className="modal-campionato-partite-section" style={{ marginTop: '20px', marginBottom: '20px' }}>
-                        {/* Header Row: Title & Switcher */}
+                        {/* Header Row */}
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px', flexWrap: 'wrap', gap: '10px' }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                             <span style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-dark)' }}>
-                              {activeTabResolved === 'girone'
-                                ? (campionatoNome || atleta.campionatoAttuale?.nome
-                                  ? `Partite Campionato`
-                                  : (squadraCampionato ? `Partite Campionato (${squadraCampionato})` : 'Partite Campionato'))
-                                : 'Partite Ufficiali FITeT (Campionato & Tornei)'}
+                              Partite Ufficiali FITeT (Campionato &amp; Tornei)
                             </span>
                           </div>
-
-                          {/* Switcher visibile se ci sono sia partite del girone/campionato sia partite ranking */}
-                          {hasGironeMatches && totalRankingMatches > 0 && (
-                            <div className="pill-switcher-container">
-                              <button
-                                type="button"
-                                onClick={() => setMatchTab('girone')}
-                                className={`pill-switcher-btn ${activeTabResolved === 'girone' ? 'active' : ''}`}
-                              >
-                                <i className="bi bi-calendar-event me-1"></i>
-                                Campionato
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setMatchTab('ranking')}
-                                className={`pill-switcher-btn ${activeTabResolved === 'ranking' ? 'active' : ''}`}
-                              >
-                                <i className="bi bi-trophy-fill me-1"></i>
-                                Tutte {totalRankingMatches > 0 ? `(${totalRankingMatches})` : ''}
-                              </button>
-                            </div>
-                          )}
                         </div>
 
-                        {/* Ranking Sub-Filter Buttons (Tutti / Campionato / Tornei) */}
-                        {activeTabResolved === 'ranking' && (totalRankingCampionato > 0 || totalRankingTornei > 0) && (
+                        {/* Sub-Filter Buttons (Tutti / Campionato / Tornei) */}
+                        {(totalRankingCampionato > 0 || totalRankingTornei > 0) && (
                           <div style={{ display: 'flex', gap: '6px', marginBottom: '10px', flexWrap: 'wrap' }}>
                             <button
                               type="button"
@@ -1960,53 +1906,21 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                           </div>
                         )}
 
-                        {/* Active Tab View 1: Girone Corrente Header/Notice */}
-                        {activeTabResolved === 'girone' && (
-                          <>
-                            <div className="atleta-tab-notice-line">
-                              <i className="bi bi-info-circle text-primary" style={{ fontSize: '12px', flexShrink: 0 }}></i>
-                              <span>
-                                Le partite disputate nel campionato in corso potrebbero non essere ancora convalidate nei punti ranking ufficiali.
-                              </span>
-                            </div>
-
-                            {loadingPartite && (
-                              <div style={{ textAlign: 'center', padding: '16px', color: 'var(--text-muted)', fontSize: '12px' }}>
-                                <span className="spinner-border spinner-border-sm me-2" role="status"></span>
-                                Caricamento partite del girone...
-                              </div>
-                            )}
-
-                            {!loadingPartite && (!campionatoPartite || campionatoPartite.length === 0) && (
-                              <div className="modal-empty-notice">
-                                <i className="bi bi-shield-slash me-1"></i>
-                                Nessuna partita disputata registrata in questo girone per questo atleta.
-                                {totalRankingMatches > 0 && (
-                                  <div style={{ marginTop: '8px' }}>
-                                    <button
-                                      type="button"
-                                      className="btn-action"
-                                      onClick={() => setMatchTab('ranking')}
-                                      style={{ padding: '4px 12px', fontSize: '11.5px', borderRadius: '6px' }}
-                                    >
-                                      Visualizza tutti gli incontri ufficiali FITeT ({totalRankingMatches})
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </>
+                        {loadingPartite && totalRankingMatches === 0 && (
+                          <div style={{ textAlign: 'center', padding: '16px', color: 'var(--text-muted)', fontSize: '12px' }}>
+                            <span className="spinner-border spinner-border-sm me-2" role="status"></span>
+                            Caricamento partite in corso...
+                          </div>
                         )}
 
-                        {/* Active Tab View 2: Official FITeT Ranking Matches empty state */}
-                        {activeTabResolved === 'ranking' && unifiedRankingMatches.length === 0 && (
+                        {!loadingPartite && unifiedRankingMatches.length === 0 && (
                           <div className="modal-empty-notice">
                             <i className="bi bi-clock-history me-1"></i>
                             Incontri al momento non disponibili
                           </div>
                         )}
 
-                        {/* Render matches slider / list whenever there are matches in the active tab */}
+                        {/* Render matches slider / list */}
                         {(() => {
                           interface MatchCardItem {
                             id: string;
@@ -2025,57 +1939,30 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                             rawRisultato?: string;
                           }
 
-                          let matchesToDisplay: MatchCardItem[] = [];
+                          const matchesToDisplay: MatchCardItem[] = unifiedRankingMatches.map((m, idx) => {
+                            const matchingGirone = m.tipo === 'campionato'
+                              ? campionatoPartite?.find(
+                                  (gp) => gp.avversario.toUpperCase().trim() === m.avversario.toUpperCase().trim()
+                                )
+                              : undefined;
 
-                          if (activeTabResolved === 'girone' && campionatoPartite && campionatoPartite.length > 0) {
-                            // campionatoPartite arriva in ordine cronologico crescente (G1 -> Gn):
-                            // invertiamo qui per avere la più recente all'inizio (a sinistra / in cima).
-                            matchesToDisplay = campionatoPartite
-                              .map((m, idx) => {
-                                const matchingRanking = aggregatedMatches.matchedRankingByGironeIndex[idx];
-
-                                return {
-                                  id: `girone-${idx}`,
-                                  tipo: 'girone' as const,
-                                  data: matchingRanking?.data || m.data || `G${m.giornata}`,
-                                  titolo: atleta.campionatoAttuale?.nome || campionatoNome || 'Campionato Girone',
-                                  sottotitolo: squadraCampionato || undefined,
-                                  avversario: m.avversario,
-                                  avversarioId: matchingRanking?.avversarioId,
-                                  giornata: m.giornata,
-                                  isVittoria: m.isVittoria,
-                                  risultatoSet: m.risultatoSet,
-                                  sets: m.sets,
-                                  punti: matchingRanking?.punti,
-                                };
-                              })
-                              .reverse();
-                          } else if (activeTabResolved === 'ranking' && unifiedRankingMatches.length > 0) {
-                            matchesToDisplay = unifiedRankingMatches.map((m, idx) => {
-                              const matchingGirone = m.tipo === 'campionato'
-                                ? campionatoPartite?.find(
-                                    (gp) => gp.avversario.toUpperCase().trim() === m.avversario.toUpperCase().trim()
-                                  )
-                                : undefined;
-
-                              return {
-                                id: `ranking-${idx}`,
-                                tipo: m.tipo,
-                                data: m.data,
-                                titolo: m.titolo,
-                                sottotitolo: m.sottotitolo,
-                                avversario: m.avversario,
-                                avversarioId: m.avversarioId,
-                                giornata: m.giornata,
-                                fase: m.fase,
-                                isVittoria: m.isVittoria,
-                                risultatoSet: m.risultatoSet || matchingGirone?.risultatoSet,
-                                sets: m.sets || matchingGirone?.sets,
-                                punti: m.punti,
-                                rawRisultato: m.risultato,
-                              };
-                            });
-                          }
+                            return {
+                              id: `ranking-${idx}`,
+                              tipo: m.tipo,
+                              data: m.data,
+                              titolo: m.titolo,
+                              sottotitolo: m.sottotitolo,
+                              avversario: m.avversario,
+                              avversarioId: m.avversarioId,
+                              giornata: m.giornata,
+                              fase: m.fase,
+                              isVittoria: m.isVittoria,
+                              risultatoSet: m.risultatoSet || matchingGirone?.risultatoSet,
+                              sets: m.sets || matchingGirone?.sets,
+                              punti: m.punti,
+                              rawRisultato: m.risultato,
+                            };
+                          });
 
                           if (matchesToDisplay.length === 0) return null;
 
@@ -2519,14 +2406,12 @@ export const AtletaModal: React.FC<AtletaModalProps> = ({
                               )}
 
                               {/* Subtle note about federale ranking data format */}
-                              {activeTabResolved === 'ranking' && (
-                                <div className="ranking-federale-note">
-                                  <i className="bi bi-info-circle text-primary" style={{ flexShrink: 0 }}></i>
-                                  <span>
-                                    <strong>Nota:</strong> Alcuni match potrebbero non essere stati ancora conteggiati ai fini del ranking.
-                                  </span>
-                                </div>
-                              )}
+                              <div className="ranking-federale-note">
+                                <i className="bi bi-info-circle text-primary" style={{ flexShrink: 0 }}></i>
+                                <span>
+                                  <strong>Nota:</strong> Alcuni match potrebbero non essere stati ancora conteggiati ai fini del ranking.
+                                </span>
+                              </div>
                             </div>
                           );
                         })()}
