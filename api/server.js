@@ -5850,7 +5850,7 @@ var ChampionshipCatalog = class {
         let score = 0;
         if (itemClean === cClean) {
           score = isSameReg ? 100 : isNazionale ? 90 : 60;
-        } else if (itemClean.includes(cClean) || cClean.includes(itemClean)) {
+        } else if (Math.min(itemClean.length, cClean.length) >= 3 && (itemClean.includes(cClean) || cClean.includes(itemClean))) {
           score = isSameReg ? 80 : isNazionale ? 70 : 50;
         }
         if (score > 0 && targetSesso && itemSesso === targetSesso) {
@@ -5864,8 +5864,13 @@ var ChampionshipCatalog = class {
       return { item: bestItem, score: highestScore };
     };
     const genderAware = findBest(true);
-    if (genderAware.item && genderAware.score >= 50) return genderAware.item;
     const fallback = findBest(false);
+    if (genderAware.item && genderAware.score >= 50) {
+      if (fallback.item && fallback.score >= 90 && genderAware.score < 90) {
+        return fallback.item;
+      }
+      return genderAware.item;
+    }
     return fallback.item && fallback.score >= 50 ? fallback.item : void 0;
   }
   /**
