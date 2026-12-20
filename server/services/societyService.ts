@@ -687,6 +687,27 @@ export const societyService = {
       }
     }
 
+    if (societyName) {
+      try {
+        const fallback = await this.lookupSociety(societyName, anno, {
+          regione: athlete.anagrafica?.regione,
+        });
+        if (fallback.found && fallback.societyId) {
+          return {
+            found: true,
+            societyId: fallback.societyId,
+            info: fallback.info,
+            camId: fallback.camId,
+            teamName: fallback.teamName,
+            teamId: fallback.teamId,
+            societyName,
+          };
+        }
+      } catch (err) {
+        console.warn(`[Societa] Fallback lookup fallito per "${societyName}":`, err);
+      }
+    }
+
     return {
       found: false,
       needsManual: true,

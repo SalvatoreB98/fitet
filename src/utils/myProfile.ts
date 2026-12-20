@@ -1,5 +1,6 @@
 import { DettaglioAtleta, CampionatoAttualeInfo } from '../types/fitet';
 import { aggregateAthleteMatchStats } from './aggregateAthleteStats';
+import { clearMySociety } from './mySociety';
 
 export const MY_PLAYER_ID_KEY = 'my_player_id';
 export const MY_PLAYER_NAME_KEY = 'my_player_name';
@@ -127,6 +128,11 @@ export function setMyPlayer(id: string, name?: string): void {
   const cleanId = id?.trim();
   if (!cleanId) return;
 
+  const prevId = getMyPlayerId();
+  if (prevId && prevId !== cleanId) {
+    clearMySociety();
+  }
+
   const cleanName = name?.trim();
   const existingSnapshot = getMyProfileSnapshot(cleanId);
   const seed: MyProfileSnapshot =
@@ -162,6 +168,7 @@ export function clearMyPlayer(): void {
     // Ignore storage failures.
   }
 
+  clearMySociety();
   emitProfileUpdate(null);
 }
 
