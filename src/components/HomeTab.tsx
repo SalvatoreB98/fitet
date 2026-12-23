@@ -142,7 +142,8 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     return '';
   }, [dashboardData?.statisticheAtleti, currentCamId, mySocietyInfo?.nome]);
 
-  const nextMatchInfo = useMemo(() => {
+  // Incontri del prossimo giorno di gara: se la squadra gioca due giornate nella stessa data, escono entrambe
+  const nextMatchDay = useMemo(() => {
     const cal = dashboardData?.calendario || [];
     if (cal.length === 0) return null;
 
@@ -158,7 +159,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
       let hours = 23;
       let minutes = 59;
       if (timeStr) {
-        const tm = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+        const tm = timeStr.trim().match(/^(\d{1,2})[:.](\d{2})$/);
         if (tm) {
           hours = parseInt(tm[1], 10);
           minutes = parseInt(tm[2], 10);
@@ -209,7 +210,26 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     const todayTs = todayStart.getTime();
 
     const sorted = [...pool].sort((a, b) => a.ts - b.ts || a.giornata - b.giornata);
-    return sorted.find((c) => c.ts >= todayTs) || sorted[0];
+    const first = sorted.find((c) => c.ts >= todayTs) || sorted[0];
+    const hasDate = first.ts !== Number.MAX_SAFE_INTEGER;
+    const dayKey = new Date(first.ts).toDateString();
+
+    // Senza una squadra di riferimento (o senza data) resta il solo primo incontro
+    const matches =
+      hasDate && myMatches.length > 0
+        ? sorted.filter((c) => new Date(c.ts).toDateString() === dayKey)
+        : [first];
+
+    const dateLabel = hasDate
+      ? new Date(first.ts).toLocaleDateString('it-IT', {
+          weekday: 'long',
+          day: 'numeric',
+          month: 'long',
+          year: 'numeric',
+        })
+      : first.match.data || 'Data da definire';
+
+    return { dateLabel, matches };
   }, [dashboardData?.calendario, myTeamNameNorm]);
 
   const sortedHomeClassifica = useMemo(() => {
@@ -1224,70 +1244,61 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </>
         )}
       </section>
-      {nextMatchInfo && (
+      {nextMatchDay && (
         <section
           className="home-hero home-hero-sub home-next-match-card"
-          aria-label="Prossimo incontro"
+          aria-label="Prossima giornata di gara"
         >
-          <div className="home-hero-content w-100">
-            <div className="home-hero-badge-row">
-              <span className="home-hero-region">
-                <i className="bi bi-flag"></i>
-                Giornata {nextMatchInfo.giornata} · {nextMatchInfo.fase === 'andata' ? 'Andata' : 'Ritorno'}
-              </span>
-              {(nextMatchInfo.match.data || nextMatchInfo.match.ora) && (
-                <span className="home-hero-region">
-                  <i className="bi bi-clock"></i>
-                  {nextMatchInfo.match.data}
-                  {nextMatchInfo.match.ora ? ` · ore ${nextMatchInfo.match.ora}` : ''}
-                </span>
-              )}
-            </div>
-
-            <div className="home-next-match-teams">
-              <button
-                type="button"
-                className={`home-next-match-team${myTeamNameNorm &&
-                  nextMatchInfo.match.squadraCasa.trim().toLowerCase() === myTeamNameNorm
-                  ? ' is-my-team'
-                  : ''
-                  }`}
-                onClick={() => onSelectTeam?.(nextMatchInfo.match.squadraCasa)}
-                title={`Scheda ${nextMatchInfo.match.squadraCasa}`}
-              >
-                <TeamLogo teamName={nextMatchInfo.match.squadraCasa} size={28} />
-                <span className="home-next-match-team-name">{nextMatchInfo.match.squadraCasa}</span>
-              </button>
-
-              <span className="home-next-match-vs">VS</span>
-
-              <button
-                type="button"
-                className={`home-next-match-team${myTeamNameNorm &&
-                  nextMatchInfo.match.squadraOspite.trim().toLowerCase() === myTeamNameNorm
-                  ? ' is-my-team'
-                  : ''
-                  }`}
-                onClick={() => onSelectTeam?.(nextMatchInfo.match.squadraOspite)}
-                title={`Scheda ${nextMatchInfo.match.squadraOspite}`}
-              >
-                <TeamLogo teamName={nextMatchInfo.match.squadraOspite} size={28} />
-                <span className="home-next-match-team-name">{nextMatchInfo.match.squadraOspite}</span>
-              </button>
-            </div>
+          <div className="home-next-match-header">
+            <h3 className="home-next-match-heading">
+              {nextMatchDay.matches.length > 1 ? 'Prossimi incontri' : 'Prossimo incontro'}
+            </h3>
+            <span className="home-next-match-date">
+              <i className="bi bi-calendar3"></i>
+              {nextMatchDay.dateLabel}
+            </span>
           </div>
 
-          <div className="home-hero-actions">
-            <button
-              type="button"
-              className="home-section-btn"
-              onClick={() => setSelectedNextMatchPreview(nextMatchInfo.match)}
-              title="Apri anteprima incontro e probabili formazioni"
-            >
-              <i className="bi bi-stars"></i>
-              <span>Anteprima</span>
-            </button>
-          </div>
+          <ul className="home-next-match-list">
+            {nextMatchDay.matches.map(({ match, giornata, fase }) => (
+              <li key={`${fase}-${giornata}-${match.id}`} className="home-next-match-row">
+                <div className="home-next-match-meta">
+                  <span className="home-next-match-time">{match.ora || '--:--'}</span>
+                  <span className="home-next-match-round">
+                    {giornata}ª {fase === 'andata' ? 'andata' : 'ritorno'}
+                  </span>
+                </div>
+
+                {[match.squadraCasa, match.squadraOspite].map((team, idx) => (
+                  <React.Fragment key={idx}>
+                    {idx === 1 && <span className="home-next-match-vs">VS</span>}
+                    <button
+                      type="button"
+                      className={`home-next-match-team ${idx === 0 ? 'is-casa' : 'is-ospite'}${
+                        myTeamNameNorm && team.trim().toLowerCase() === myTeamNameNorm ? ' is-my-team' : ''
+                      }`}
+                      onClick={() => onSelectTeam?.(team)}
+                      title={`Scheda ${team}`}
+                    >
+                      <TeamLogo teamName={team} size={28} />
+                      <span className="home-next-match-team-name">{team}</span>
+                    </button>
+                  </React.Fragment>
+                ))}
+
+                <button
+                  type="button"
+                  className="home-section-btn home-next-match-preview"
+                  onClick={() => setSelectedNextMatchPreview(match)}
+                  title="Apri anteprima incontro e probabili formazioni"
+                  aria-label={`Anteprima ${match.squadraCasa} - ${match.squadraOspite}`}
+                >
+                  <i className="bi bi-stars"></i>
+                  <span>Anteprima</span>
+                </button>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
       {onOpenMySociety && (
