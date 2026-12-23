@@ -1492,77 +1492,164 @@
   box-shadow: inset 3px 0 0 var(--color-info-text);
 }
 
-/* Prossimo incontro in Home */
-.home-next-match-teams {
+/* Prossimo giorno di gara in Home: intestazione + una riga per incontro */
+.home-next-match-card {
+  display: block;
+  padding: 0;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+}
+
+[data-theme="dark"] .home-next-match-card {
+  background: var(--bg-card);
+}
+
+.home-next-match-header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 8px;
-  text-align: center;
+  gap: 4px 12px;
+  padding: 10px 18px;
+  background: var(--bg-th);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.home-next-match-heading {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--text-dark);
+}
+
+.home-next-match-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.home-next-match-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.home-next-match-row {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 28px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  padding: 10px 18px;
+}
+
+.home-next-match-row + .home-next-match-row {
+  border-top: 1px solid var(--border-color);
+}
+
+.home-next-match-meta {
+  display: flex;
+  flex-direction: column;
+}
+
+.home-next-match-time {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text-dark);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-next-match-round {
+  font-size: 12px;
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .home-next-match-team {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-radius: 10px;
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  color: var(--text-dark);
-  font-size: 13.5px;
-  font-weight: 600;
+  gap: 10px;
+  min-width: 0;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: var(--text-main);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
   cursor: pointer;
-  transition: border-color 0.16s ease, transform 0.16s ease;
-  max-width: 100%;
-  text-align: center;
-  justify-content: center;
 }
 
-.home-next-match-team:hover {
-  border-color: var(--color-primary-600);
-  transform: translateY(-1px);
+/* Casa allineata verso il centro, logo accanto al VS */
+.home-next-match-team.is-casa {
+  flex-direction: row-reverse;
+  text-align: right;
+}
+
+.home-next-match-team:hover .home-next-match-team-name {
+  text-decoration: underline;
 }
 
 .home-next-match-team.is-my-team {
-  background: var(--color-primary-light);
-  border-color: var(--color-primary-600);
   color: var(--color-primary-700);
   font-weight: 700;
 }
 
 [data-theme="dark"] .home-next-match-team.is-my-team {
-  color: var(--text-dark);
-  border-color: var(--color-info-border);
+  color: var(--color-info-text);
 }
 
 .home-next-match-team-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
 }
 
 .home-next-match-vs {
   font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.6px;
+  font-weight: 700;
+  text-align: center;
   color: var(--text-muted);
 }
 
+/* Mobile: orario a sinistra, squadre una sopra l'altra, anteprima a destra */
 @media (max-width: 640px) {
-  .home-next-match-card {
-    flex-direction: column;
-    align-items: stretch !important;
+  .home-next-match-header {
+    padding: 10px 14px;
   }
 
-  .home-next-match-teams {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 6px;
+  .home-next-match-row {
+    grid-template-columns: 70px minmax(0, 1fr) auto;
+    column-gap: 10px;
+    padding: 10px 14px;
+  }
+
+  .home-next-match-meta {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .home-next-match-team,
+  .home-next-match-team.is-casa {
+    grid-column: 2;
+    flex-direction: row;
+    text-align: left;
   }
 
   .home-next-match-vs {
-    align-self: center;
+    display: none;
+  }
+
+  .home-next-match-preview {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+
+  .home-next-match-preview span {
+    display: none;
   }
 }
